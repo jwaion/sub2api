@@ -213,6 +213,21 @@ func TestAnthropicDisconnectUpstreamOutcomes(t *testing.T) {
 	}
 }
 
+func TestAnthropicDisconnectSparseTerminalZero(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := startDrainTest(t, 10, 0, 0, "")
+		st.send(t, drainStart+"data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":13}}\n\n")
+		st.disconnect()
+		synctest.Wait()
+		st.send(t, "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":0}}\n\ndata: {\"type\":\"message_stop\"}\n\n")
+		a := st.finish(t)
+		require.Equal(t, 13, a.BeforeDisconnect.Usage.OutputTokens)
+		require.Equal(t, 13, a.Observed.Usage.OutputTokens)
+		require.Equal(t, 13, st.r.usage.OutputTokens)
+		require.True(t, a.Observed.Final)
+	})
+}
+
 func TestAnthropicDisconnectPreservesIdleError(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		st := startDrainTest(t, 600, 2, 0, "write")
@@ -419,6 +434,7 @@ func TestAnthropicDisconnectConnectedMetering(t *testing.T) {
 		final, failed bool
 	}{
 		{"explicit_zero", zero + stop, 0, true, false},
+		{"placeholder_zero", "data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":13}}\n\n" + zero + stop, 13, true, false},
 		{"initial_only", stop, 1, false, false},
 		{"missing_stop", drainFinal, 128000, true, true},
 		{"invalid", invalid + stop, 1, false, true},

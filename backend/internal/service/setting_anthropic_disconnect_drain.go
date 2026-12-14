@@ -127,7 +127,7 @@ func (s *SettingService) anthropicDrainPolicy(ctx context.Context) *config.Gatew
 	if cached != nil && time.Now().Before(cached.expires) {
 		return &cached.gateway
 	}
-	s.anthropicDrainRefresh.Do(SettingKeyAnthropicDisconnectDrainSettings, func() (any, error) {
+	_, _, _ = s.anthropicDrainRefresh.Do(SettingKeyAnthropicDisconnectDrainSettings, func() (any, error) {
 		old := s.anthropicDrainCache.Load()
 		if old != nil && time.Now().Before(old.expires) {
 			return nil, nil

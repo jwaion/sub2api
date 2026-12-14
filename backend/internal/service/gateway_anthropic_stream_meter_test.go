@@ -38,6 +38,23 @@ func TestAnthropicStreamMeterCumulativeUsage(t *testing.T) {
 }
 
 func TestAnthropicStreamMeterTerminalEvidence(t *testing.T) {
+	t.Run("sparse terminal zero preserves cumulative usage until stop or a real update", func(t *testing.T) {
+		var m anthropicStreamMeter
+		m.observe("", meterMessageStart)
+		m.observe("", `{"type":"message_delta","usage":{"output_tokens":13}}`)
+		m.observe("", `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":0,"cache_read_input_tokens":85241}}`)
+		s := m.snapshot()
+		require.Equal(t, 13, s.Usage.OutputTokens)
+		require.Equal(t, 85241, s.Usage.CacheReadInputTokens)
+		require.False(t, s.Final)
+		stopped := m
+		stopped.observe("", `{"type":"message_stop"}`)
+		require.True(t, stopped.snapshot().Final)
+		require.Equal(t, 13, stopped.snapshot().Usage.OutputTokens)
+		m.observe("", `{"type":"message_delta","usage":{"output_tokens":19}}`)
+		require.True(t, m.snapshot().Final)
+		require.Equal(t, 19, m.snapshot().Usage.OutputTokens)
+	})
 	t.Run("stop reason precedes last count", func(t *testing.T) {
 		var m anthropicStreamMeter
 		m.observe("", meterMessageStart)

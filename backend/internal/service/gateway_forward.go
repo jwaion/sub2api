@@ -20,7 +20,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-var errClaudeStreamRedirect = errors.New("Claude streaming upstream redirect refused")
+var errClaudeStreamRedirect = errors.New("refused redirect for Claude streaming upstream")
 
 // 重试相关常量
 const (

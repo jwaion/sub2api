@@ -167,8 +167,12 @@ func (m *anthropicStreamMeter) merge(kind string, u gjson.Result) {
 	s.CacheCreation1hKnown = s.CacheCreation1hKnown || p.hasCacheCreation1h
 	s.Any = s.InputKnown || s.OutputKnown || s.CacheReadKnown || s.CacheCreationKnown || s.CacheCreation5mKnown || s.CacheCreation1hKnown
 	if kind == "message_delta" {
-		// 保留兼容上游的 input=0 占位规则。累计输出明确为 0 则覆盖起始值。
+		// 兼容上游会在末帧填 0。首条累计输出可以把 message_start 的初始值
+		// 修正为 0，但后续占位 0 不能抹去已观测的正累计值，也不能提前结束续读。
 		p.hasInputTokens = p.hasInputTokens && p.inputTokens > 0
+		if s.DeltaOutput && s.Usage.OutputTokens > 0 && p.outputTokens == 0 {
+			p.hasOutputTokens = false
+		}
 		if p.hasOutputTokens {
 			s.DeltaOutput = true
 			m.terminal = m.stopReason

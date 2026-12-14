@@ -82,7 +82,7 @@ func (s *GatewayService) AnthropicStreamDrainTimeout(ctx context.Context, accoun
 
 type anthropicDrainKey struct{}
 
-var errAnthropicDrainTimeout = errors.New("Claude disconnect drain deadline exceeded")
+var errAnthropicDrainTimeout = errors.New("deadline exceeded during Claude disconnect drain")
 
 // One budget per Forward, including header waits. The original request remains
 // cancellable for admission, retries and routing. Only the HTTP round trip and

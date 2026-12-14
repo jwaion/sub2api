@@ -10,9 +10,9 @@ import (
 
 var (
 	ErrAnthropicDrainShutdown        = errors.New("server shutting down during Anthropic drain")
-	ErrAnthropicDrainAccountDisabled = errors.New("Anthropic drain account disabled")
-	ErrAnthropicDrainLeaseLost       = errors.New("Anthropic drain lease lost")
-	ErrAnthropicDrainCapacity        = errors.New("Anthropic disconnect drain capacity reached")
+	ErrAnthropicDrainAccountDisabled = errors.New("account disabled during Anthropic drain")
+	ErrAnthropicDrainLeaseLost       = errors.New("lease lost during Anthropic drain")
+	ErrAnthropicDrainCapacity        = errors.New("capacity reached for Anthropic disconnect drain")
 )
 
 // This ceiling applies even to unlimited accounts, users and keys. Never queue
