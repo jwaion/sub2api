@@ -20,7 +20,7 @@ import time
 import urllib.request
 import urllib.parse
 
-OLD_REPO = 'https://api.github.com/repos/ranxi2001/sub2api'
+OLD_REPO = 'https://api.github.com/repos/jwaion/sub2api'
 ALLOWED_HOSTS = {'github.com', 'api.github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'}
 MAX_ARCHIVE = 500 * 1024 * 1024
 

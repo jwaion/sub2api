@@ -15,7 +15,7 @@
 
 围绕智能运维、团队协作、用户体验、白标分站与多节点运行持续维护，按需同步上游并独立发布生产版本。
 
-[平台](https://tosky.io/) · [使用文档](https://tosky.io/docs/) · [版本下载](https://github.com/ranxi2001/sub2api/releases) · [问题反馈](https://github.com/ranxi2001/sub2api/issues)
+[平台](https://tosky.io/) · [使用文档](https://tosky.io/docs/) · [版本下载](https://github.com/jwaion/sub2api/releases) · [问题反馈](https://github.com/ranxi2001/sub2api/issues)
 
 [维护方向](#本仓库的维护方向) · [快速开始](#快速开始) · [核心功能](#核心功能) · [贡献与协作](#贡献与协作)
 
@@ -49,7 +49,7 @@ AI 运维默认只读、生产控制默认关闭；诊断服务、部署开关�
 - **Mihomo 与账号出口**：订阅、动态代理、节点状态，以及从订阅节点或动态代理单条／批量添加静态代理，为账号配置固定业务出口。[操作说明](docs/mihomo-static-node-proxies.md)
 - **Excel / Basispoints**：模型级 BPS 路由、图片中转、结构化输出、工具历史和传输恢复；托管工具回退及加密任务续接按通道支持范围处理。[BPS 配置](docs/excel-bps.md) · [加密任务恢复](docs/openai-agent-continuation.md)
 
-上游更新按提交引入并保留 fork 定制，通过 PR 审查与对应 CI 后合并；不以 upstream tag 覆盖生产历史。安装、镜像和升级使用本仓库的 [Release](https://github.com/ranxi2001/sub2api/releases)，源码合并、正式发布与线上部署分别记录。
+上游更新按提交引入并保留 fork 定制，通过 PR 审查与对应 CI 后合并；不以 upstream tag 覆盖生产历史。安装、镜像和升级使用本仓库的 [Release](https://github.com/jwaion/sub2api/releases)，源码合并、正式发布与线上部署分别记录。
 
 ## 社区交流群
 

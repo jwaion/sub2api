@@ -131,7 +131,7 @@ func TestManagedProcessGetsOnlyWorkerEnvironmentAndStops(t *testing.T) {
 		t.Skip("Linux process supervision")
 	}
 	root := t.TempDir()
-	dir := filepath.Join(root, "1.2.3-linux-"+runtime.GOARCH)
+	dir := filepath.Join(root, "jwaion-sub2api-1.2.3-linux-"+runtime.GOARCH)
 	require.NoError(t, os.MkdirAll(dir, 0700))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "ready"), []byte("cached"), 0600))
 	script := "#!/bin/sh\nprintf '%s' \"$OPENAI_REAUTH_WORKER_TOKEN\" > worker-token\nprintf '%s' \"$DATABASE_PASSWORD\" > unrelated-secret\nprintf '%s' \"$OPENAI_REAUTH_CONCURRENCY\" > concurrency\nexec /bin/sleep 60\n"
@@ -161,4 +161,32 @@ func TestManagedProcessGetsOnlyWorkerEnvironmentAndStops(t *testing.T) {
 	require.Equal(t, "4", string(got))
 	m.Stop()
 	require.Equal(t, "stopped", m.Status().State)
+}
+
+func TestPreparePinsForkAndSkipsLegacyReadyMarker(t *testing.T) {
+	root := t.TempDir()
+	legacy := filepath.Join(root, "1.2.3-linux-"+runtime.GOARCH)
+	require.NoError(t, os.MkdirAll(legacy, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(legacy, "ready"), []byte("old"), 0600))
+	m := New(root, "v1.2.3", "http://localhost:8080", "synthetic-token")
+	name := "sub2api-reauth_1.2.3_linux_" + runtime.GOARCH + ".tar.gz"
+	var requests []string
+	m.client.Transport = transportFunc(func(req *http.Request) (*http.Response, error) {
+		requests = append(requests, req.URL.String())
+		require.Empty(t, req.Header.Get("Authorization"))
+		var data []byte
+		if len(requests) == 1 {
+			data, _ = json.Marshal(map[string]any{
+				"tag_name": "v1.2.3",
+				"assets":   []map[string]string{{"name": name, "digest": "sha256:" + strings.Repeat("0", 64), "browser_download_url": "https://example.com/wrong"}},
+			})
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(data)), Header: http.Header{}}, nil
+	})
+	_, err := m.prepare(context.Background())
+	require.ErrorContains(t, err, "checksum mismatch")
+	require.Equal(t, []string{
+		"https://api.github.com/repos/jwaion/sub2api/releases/tags/v1.2.3",
+		"https://github.com/jwaion/sub2api/releases/download/v1.2.3/" + name,
+	}, requests)
 }

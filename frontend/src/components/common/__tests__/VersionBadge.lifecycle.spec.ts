@@ -121,6 +121,17 @@ async function startRollback(wrapper: VueWrapper) {
 }
 
 describe('VersionBadge routed installation lifecycle', () => {
+  it('uses the same fork and selected version for both manual rollback commands', async () => {
+    version.has_update = false
+    const { wrapper } = await mountedPage()
+    await click(wrapper, 'Version Rollback')
+    await click(wrapper, 'v0.9.0')
+    expect(wrapper.text()).toContain('https://raw.githubusercontent.com/jwaion/sub2api/v0.9.0/deploy/install.sh')
+    await click(wrapper, 'Docker')
+    expect(wrapper.text()).toContain('image: ghcr.io/jwaion/sub2api:0.9.0')
+    expect(http.post).not.toHaveBeenCalled()
+  })
+
   it('recovers from an initial read failure without inventing an unknown installation', async () => {
     const normalGet = http.get.getMockImplementation()!
     let failStatus = true

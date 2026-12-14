@@ -134,6 +134,7 @@ class MigrationTests(unittest.TestCase):
             self.assertIn("UnsetEnvironment=OPENAI_REAUTH_WORKER_TOKEN", dropin)
             self.assertIn("OPENAI_REAUTH_CONCURRENCY=4", dropin)
             self.assertEqual((base / "data/credential-worker/totp-recovery/key.bin").read_bytes(), b"synthetic-key")
+            self.assertEqual(len(list((base / "data/credential-worker").glob("jwaion-sub2api-2.11.1-linux-*/ready"))), 1)
             self.assertTrue((base / "old-journal/history.enc").is_file())
             migration.subprocess.run.assert_called_once()
 

@@ -19,7 +19,7 @@ def catalog(root, commit):
         return json.loads(path.read_text())
     prefix='sub2api-'+commit+'/backend/migrations/'
     files={}
-    with urllib.request.urlopen('https://codeload.github.com/ranxi2001/sub2api/tar.gz/'+commit,timeout=30) as stream:
+    with urllib.request.urlopen('https://codeload.github.com/jwaion/sub2api/tar.gz/'+commit,timeout=30) as stream:
         with tarfile.open(fileobj=stream,mode='r|gz') as tar:
             for item in tar:
                 if not item.name.startswith(prefix):

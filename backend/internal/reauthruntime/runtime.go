@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/releasechannel"
 )
 
 const maxArchive = 256 << 20
@@ -144,7 +146,10 @@ func (m *Manager) run() {
 func randomID() string { return fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano()) }
 
 func (m *Manager) prepare(ctx context.Context) (string, error) {
-	dir := filepath.Join(m.root, m.version+"-linux-"+runtime.GOARCH)
+	// A ready marker from another fork can refer to different code at the
+	// same version. Keep the persistent TOTP journal at its original path.
+	prefix := strings.ReplaceAll(releasechannel.Repository, "/", "-") + "-"
+	dir := filepath.Join(m.root, prefix+m.version+"-linux-"+runtime.GOARCH)
 	if info, err := os.Stat(filepath.Join(dir, "ready")); err == nil && info.Mode().IsRegular() {
 		return dir, nil
 	}
@@ -154,7 +159,7 @@ func (m *Manager) prepare(ctx context.Context) (string, error) {
 	// A release digest from the owner repository is required; never execute an
 	// unverified download or follow an arbitrary manifest download URL.
 	name := "sub2api-reauth_" + m.version + "_linux_" + runtime.GOARCH + ".tar.gz"
-	url := "https://api.github.com/repos/ranxi2001/sub2api/releases/tags/v" + m.version
+	url := "https://api.github.com/repos/" + releasechannel.Repository + "/releases/tags/v" + m.version
 	body, err := m.get(ctx, url, 4<<20)
 	if err != nil {
 		return "", err
@@ -180,7 +185,7 @@ func (m *Manager) prepare(ctx context.Context) (string, error) {
 	if _, err := hex.DecodeString(digest); err != nil {
 		return "", errors.New("invalid runtime digest")
 	}
-	archive, err := m.get(ctx, "https://github.com/ranxi2001/sub2api/releases/download/v"+m.version+"/"+name, maxArchive)
+	archive, err := m.get(ctx, "https://github.com/"+releasechannel.Repository+"/releases/download/v"+m.version+"/"+name, maxArchive)
 	if err != nil {
 		return "", err
 	}

@@ -379,7 +379,7 @@ class ControllerTests(unittest.TestCase):
 
 class WorkerTests(unittest.TestCase):
     def test_official_download_hosts_only(self):
-        node.validate_url('https://github.com/ranxi2001/sub2api/releases/download/v1.2.3/a.tar.gz')
+        node.validate_url('https://github.com/jwaion/sub2api/releases/download/v1.2.3/a.tar.gz')
         for url in ('http://github.com/a', 'https://github.com.attacker.test/a', 'https://u:p@github.com/a', 'https://127.0.0.1/a', 'https://github.com:8443/a'):
             with self.assertRaises(RuntimeError): node.validate_url(url)
 
