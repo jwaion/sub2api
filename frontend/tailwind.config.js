@@ -14,10 +14,10 @@ export default {
   theme: {
     extend: {
       colors: {
-        primary: themedScale('primary', colors.teal),
-        gray: themedScale('neutral', colors.gray),
-        accent: themedScale('neutral', colors.slate),
-        dark: themedScale('neutral', colors.slate)
+        primary: themedScale('primary', colors.zinc),
+        gray: themedScale('neutral', colors.zinc),
+        accent: themedScale('neutral', colors.zinc),
+        dark: themedScale('neutral', colors.zinc)
       },
       fontFamily: {
         sans: [
@@ -37,13 +37,15 @@ export default {
         mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace']
       },
       boxShadow: {
-        glass: '0 8px 32px rgba(0, 0, 0, 0.08)',
-        'glass-sm': '0 4px 16px rgba(0, 0, 0, 0.06)',
+        glass: '0 8px 32px rgba(15, 23, 42, 0.08)',
+        'glass-sm': '0 4px 16px rgba(15, 23, 42, 0.05)',
+        canvas: '0 0 0 1px rgba(0, 0, 0, 0.03), 0 2px 8px rgba(0, 0, 0, 0.02)',
+        stage: '0 1px 2px rgba(0, 0, 0, 0.03), 0 10px 28px -10px rgba(0, 0, 0, 0.06)',
         glow: '0 0 20px rgb(var(--c-primary-500) / 0.25)',
         'glow-lg': '0 0 40px rgb(var(--c-primary-500) / 0.35)',
-        card: '0 1px 3px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.06)',
-        'card-hover': '0 10px 40px rgba(0, 0, 0, 0.08)',
-        'inner-glow': 'inset 0 1px 0 rgba(255, 255, 255, 0.1)'
+        card: '0 1px 2px rgba(0, 0, 0, 0.02)',
+        'card-hover': '0 4px 14px rgba(0, 0, 0, 0.05)',
+        'inner-glow': 'inset 0 1px 0 rgba(255, 255, 255, 0.22)'
       },
       backgroundImage: {
         'gradient-radial': 'radial-gradient(var(--tw-gradient-stops))',

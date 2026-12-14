@@ -5,14 +5,19 @@
         :aria-pressed="modelValue === item.id"
         @click="emit('update:modelValue', item.id)"
         :data-testid="`connect-agent-card-${item.id}`"
-        class="connect-agent-card group flex h-full w-full flex-col justify-between rounded-xl border p-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
-        :class="modelValue === item.id ? 'border-primary-500 bg-primary-50 text-primary-800 dark:bg-primary-900/20 dark:text-primary-200' : 'border-gray-200 bg-white dark:border-dark-600 dark:bg-dark-800'"
+        class="connect-agent-card group flex h-full w-full flex-col justify-between rounded-2xl border p-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+        :class="modelValue === item.id
+          ? 'border-gray-950 bg-[var(--clarity-subtle)] text-gray-950 dark:border-white dark:bg-zinc-800/80 dark:text-white'
+          : 'border-[var(--clarity-border)] bg-[var(--clarity-surface)] text-gray-900 dark:text-zinc-100'"
       >
         <div>
+          <span class="mb-2.5 inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--clarity-border)] bg-[var(--clarity-surface)]">
+            <HomeClientIcon :name="iconForClient(item.id)" size="sm" />
+          </span>
           <h3 class="text-sm font-semibold">
             {{ item.name }}
           </h3>
-          <p class="mt-1.5 text-xs leading-5">
+          <p class="mt-1.5 text-xs leading-5 text-gray-500 dark:text-zinc-400">
             {{ item.summary }}
           </p>
         </div>
@@ -26,8 +31,15 @@
 // Keep the real card structure and reduced-motion behavior, replacing Nuxt UI
 // and nested agent routes with this fork's native controls and in-page selection.
 import type { ConnectClient } from '@/data/connectHub'
+import HomeClientIcon from '@/components/home/HomeClientIcon.vue'
 defineProps<{ items: { id: ConnectClient; name: string; summary: string }[]; modelValue: ConnectClient }>()
 const emit = defineEmits<{ (event: 'update:modelValue', client: ConnectClient): void }>()
+
+function iconForClient(client: ConnectClient): string {
+  if (client === 'claude') return 'claude-code'
+  if (client === 'gemini') return 'gemini-cli'
+  return client
+}
 </script>
 
 <style scoped>
@@ -45,7 +57,7 @@ const emit = defineEmits<{ (event: 'update:modelValue', client: ConnectClient): 
 @media (hover: hover) and (pointer: fine) {
   .connect-agent-card:hover {
     transform: translateY(-2px);
-    @apply border-primary-400;
+    border-color: var(--clarity-border-strong);
   }
 }
 

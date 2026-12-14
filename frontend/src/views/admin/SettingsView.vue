@@ -634,6 +634,16 @@
 
           <div class="card">
             <div class="border-b border-gray-100 px-6 py-4 dark:border-dark-700">
+              <h2 id="settings-section-anthropic-disconnect-drain" tabindex="-1" class="text-lg font-semibold text-gray-900 dark:text-white">
+                {{ t("admin.settings.anthropicDisconnectDrain.title") }}
+              </h2>
+              <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ t("admin.settings.anthropicDisconnectDrain.description") }}</p>
+            </div>
+            <AnthropicDisconnectDrainSettings />
+          </div>
+
+          <div class="card">
+            <div class="border-b border-gray-100 px-6 py-4 dark:border-dark-700">
               <h2 id="settings-section-account-performance" tabindex="-1" class="text-lg font-semibold text-gray-900 dark:text-white">
                 {{ t('accountPerformance.settings.title') }}
               </h2>
@@ -9914,6 +9924,7 @@ import BinanceUIDRateSettings from "@/components/payment/BinanceUIDRateSettings.
 import GroupBadge from "@/components/common/GroupBadge.vue";
 import GroupOptionItem from "@/components/common/GroupOptionItem.vue";
 import RequestTimezoneSettings from "@/components/settings/RequestTimezoneSettings.vue";
+import AnthropicDisconnectDrainSettings from "@/components/settings/AnthropicDisconnectDrainSettings.vue";
 import AccountPerformanceSettings from "@/components/settings/AccountPerformanceSettings.vue";
 import Toggle from "@/components/common/Toggle.vue";
 import ProxySelector from "@/components/common/ProxySelector.vue";

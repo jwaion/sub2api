@@ -342,6 +342,8 @@ describe('observer usage filters', () => {
     await flushPromises()
     expect(ownOptions).toHaveBeenCalledWith('group')
     expect(wrapper.find('input[placeholder="Search user..."]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="usage-stream-filter"]').exists()).toBe(false)
+    expect(wrapper.find('#usage-request-id').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('Cleanup')
     const exportButton = wrapper.findAll('button').find(button => button.text() === 'Export')!
     await exportButton.trigger('click')

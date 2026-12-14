@@ -72,6 +72,15 @@ describe('settings feature search', () => {
     for (const section of SETTINGS_SECTIONS) expect(anchors.get(`settings-section-${section.id}`), section.id).toBe(section.tab)
   })
 
+  it('finds Claude disconnect drain settings under Gateway in both languages', () => {
+    for (const [locale, messages, query] of [['zh', zh, '断连续读'], ['en', en, 'Claude stream drain']] as const) {
+      const entries = buildFeatureSearchEntries(withSettingsSearch([
+        { path: '/admin/settings', label: 'Settings' }
+      ], key => translate(messages, key), locale))
+      expect(searchFeatures(entries, query).some(item => item.path === '/admin/settings?tab=gateway#settings-section-anthropic-disconnect-drain')).toBe(true)
+    }
+  })
+
   it('finds the usage cache rate switches from the usage records card', () => {
     for (const [locale, messages, query] of [
       ['zh', zh, '缓存率'],

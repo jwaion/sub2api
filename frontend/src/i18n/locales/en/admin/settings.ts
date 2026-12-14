@@ -1352,6 +1352,31 @@ export default {
         saved: 'Stream timeout settings saved',
         saveFailed: 'Failed to save stream timeout settings'
       },
+      anthropicDisconnectDrain: {
+        title: 'Claude stream drain after disconnect',
+        description: 'Read final upstream usage after the client disconnects. Applies only to streaming Claude Messages requests on Anthropic API key accounts with automatic passthrough off.',
+        enabled: 'Continue reading after disconnect',
+        costHint: 'The upstream may continue generating and charging during this time. Additional usage is flagged for review and is not automatically charged to the user.',
+        seconds: 'Maximum wait (seconds)',
+        secondsHint: 'The timer starts at disconnect. Heartbeats and new data do not extend it. Start with 180 seconds.',
+        invalidSeconds: 'Enter a whole number from 1 to 900.',
+        scope: 'Apply to',
+        selected: 'Selected accounts',
+        all: 'All eligible accounts',
+        allWarning: 'Saving enables drain for all eligible accounts and may raise upstream costs. Consider trying selected accounts first.',
+        accountIds: 'Upstream account IDs',
+        accountHint: 'Enter the local IDs of upstream accounts, separated by commas.',
+        invalidAccounts: 'Enter at least one positive integer account ID or explicitly choose all eligible accounts.',
+        deployment: 'Using deployment settings',
+        overridden: 'Using admin settings in place of configuration files and environment variables',
+        effect: 'Changes apply to new requests on this node. Other nodes normally update within 30 seconds.',
+        reset: 'Restore deployment settings',
+        resetHint: 'This clears the admin override and restores each node’s configuration file and environment variables. The switch, time limit and account scope may change.',
+        resetDone: 'Deployment settings restored.',
+        saved: 'Claude stream drain settings saved.',
+        saveFailed: 'Could not save the settings. Try again.',
+        loadFailed: 'Could not load the stream drain settings. Reload before editing.'
+      },
       openaiResponseHeaderTimeout: {
         title: 'OpenAI response header timeout',
         description:

@@ -157,6 +157,17 @@
             >
               {{ t('usage.nativeCompactionV2') }}
             </span>
+            <span
+              v-if="!observerMode && cacheRateAudience === 'admin' && row.procurement_cost_snapshot?.anthropic_stream"
+              data-testid="stream-audit-status"
+              class="rounded px-2 py-0.5 text-xs font-medium"
+              :class="row.procurement_cost_snapshot.anthropic_stream.needs_review
+                ? 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200'
+                : 'bg-sky-100 text-sky-800 dark:bg-sky-900 dark:text-sky-200'"
+            >
+              {{ t(`admin.usage.streamAudit.${row.procurement_cost_snapshot.anthropic_stream.status}`) }}
+              <span v-if="row.procurement_cost_snapshot.anthropic_stream.needs_review" class="block">{{ t('admin.usage.streamAudit.needs_review') }}</span>
+            </span>
           </div>
         </template>
 
@@ -358,6 +369,31 @@
     @close="hideTokenTooltip" @mouseenter="cancelHide" @mouseleave="scheduleHide(hideTokenTooltip)">
       <div class="max-w-[calc(100vw-1rem)] whitespace-normal rounded-lg border border-gray-700 bg-gray-900 px-3 py-2.5 text-xs text-white shadow-xl dark:border-gray-600 dark:bg-gray-800">
         <div class="space-y-1.5">
+          <div v-if="streamAudit" data-testid="stream-audit-details" class="max-w-80 space-y-1 border-b border-gray-700 pb-2">
+            <p class="font-semibold text-amber-300">{{ t(`admin.usage.streamAudit.${streamAudit.status}`) }}</p>
+            <div v-if="streamAudit.before_disconnect" class="flex justify-between gap-4">
+              <span>{{ t('admin.usage.streamAudit.outputBefore') }}</span>
+              <span>{{ streamAudit.before_disconnect.output_known ? streamAudit.before_disconnect.usage.output_tokens.toLocaleString() : t('usage.unknown') }}</span>
+            </div>
+            <div class="flex justify-between gap-4">
+              <span>{{ t('admin.usage.streamAudit.outputObserved') }}</span>
+              <span>{{ streamAudit.observed.output_known ? streamAudit.observed.usage.output_tokens.toLocaleString() : t('usage.unknown') }}</span>
+            </div>
+            <div class="flex justify-between gap-4">
+              <span>{{ t('admin.usage.streamAudit.outputBilled') }}</span>
+              <span>{{ tokenTooltipData?.output_tokens.toLocaleString() }}</span>
+            </div>
+            <div class="flex justify-between gap-4">
+              <span>{{ t('admin.usage.streamAudit.finalReceived') }}</span>
+              <span>{{ t(streamAudit.observed.final ? 'common.yes' : 'common.no') }}</span>
+            </div>
+            <div v-if="streamAudit.drain_ms > 0" class="flex justify-between gap-4">
+              <span>{{ t('admin.usage.streamAudit.duration') }}</span>
+              <span>{{ streamAudit.drain_ms.toLocaleString() }}</span>
+            </div>
+            <p v-if="streamAudit.upstream_request_id" class="break-all">{{ t('admin.usage.streamAudit.traceId') }} {{ streamAudit.upstream_request_id }}</p>
+            <p class="text-gray-300">{{ t('admin.usage.streamAudit.note') }}</p>
+          </div>
           <div>
             <div class="text-xs font-semibold text-gray-300 mb-1">{{ t('usage.tokenDetails') }}</div>
             <div v-if="tokenTooltipData && tokenTooltipData.input_tokens > 0 && !hasImageInputTokens(tokenTooltipData)" class="flex items-center justify-between gap-4">
@@ -572,6 +608,8 @@
                 }).toFixed(8) }}
               </span>
             </div>
+            <p v-if="!observerMode && cacheRateAudience === 'admin' && tooltipData?.procurement_cost_snapshot?.anthropic_stream"
+              class="max-w-72 text-amber-300">{{ t('admin.usage.streamAudit.costNote') }}</p>
           </template>
         </div>
       </div>
@@ -790,6 +828,9 @@ function customerUnitPrice(component: CostComponent, tokens: number): string {
 const tokenTooltipVisible = ref(false)
 const tokenTooltipAnchor = ref<DOMRect | null>(null)
 const tokenTooltipData = ref<AdminUsageLog | null>(null)
+const streamAudit = computed(() => !observerMode && props.cacheRateAudience === 'admin'
+  ? tokenTooltipData.value?.procurement_cost_snapshot?.anthropic_stream
+  : undefined)
 
 const getRequestTypeLabel = (row: AdminUsageLog): string => {
   const requestType = resolveUsageRequestType(row)

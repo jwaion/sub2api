@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
@@ -55,6 +56,26 @@ type CreateUsageCleanupTaskRequest struct {
 	Stream      *bool   `json:"stream"`
 	BillingType *int8   `json:"billing_type"`
 	Timezone    string  `json:"timezone"`
+}
+
+// Restricted administrator keys do not receive the procurement snapshot.
+// Do not expose its stream metadata indirectly via filters or cached aggregates.
+func anthropicStreamStatusFilter(c *gin.Context) (string, bool) {
+	status := strings.TrimSpace(c.Query("anthropic_stream_status"))
+	if status == "" {
+		return "", true
+	}
+	if adminaccess.RestrictedFromContext(c.Request.Context()) != nil {
+		response.Forbidden(c, "Stream billing status requires full administrator access")
+		return "", false
+	}
+	switch status {
+	case "needs_review", "any_disconnect", "recovered", "partial", "timeout", "interrupted", "disconnected":
+		return status, true
+	default:
+		response.BadRequest(c, "Invalid anthropic_stream_status")
+		return "", false
+	}
 }
 
 // List handles listing all usage records with filters
@@ -196,6 +217,10 @@ func (h *UsageHandler) List(c *gin.Context) {
 		SortBy:    c.DefaultQuery("sort_by", "created_at"),
 		SortOrder: c.DefaultQuery("sort_order", "desc"),
 	}
+	anthropicStreamStatus, ok := anthropicStreamStatusFilter(c)
+	if !ok {
+		return
+	}
 	filters := usagestats.UsageLogFilters{
 		Platform:              platform,
 		UserID:                userID,
@@ -211,6 +236,7 @@ func (h *UsageHandler) List(c *gin.Context) {
 		BillingType:           billingType,
 		BillingMode:           billingMode,
 		UpstreamModelMismatch: upstreamModelMismatch,
+		AnthropicStreamStatus: anthropicStreamStatus,
 		StartTime:             startTime,
 		EndTime:               endTime,
 		ExactTotal:            exactTotal,
@@ -361,6 +387,10 @@ func (h *UsageHandler) Stats(c *gin.Context) {
 	}
 
 	// Build filters and call GetStatsWithFilters
+	anthropicStreamStatus, ok := anthropicStreamStatusFilter(c)
+	if !ok {
+		return
+	}
 	filters := usagestats.UsageLogFilters{
 		Platform:              platform,
 		UserID:                userID,
@@ -375,6 +405,7 @@ func (h *UsageHandler) Stats(c *gin.Context) {
 		BillingType:           billingType,
 		BillingMode:           billingMode,
 		UpstreamModelMismatch: upstreamModelMismatch,
+		AnthropicStreamStatus: anthropicStreamStatus,
 		StartTime:             &startTime,
 		EndTime:               &endTime,
 	}

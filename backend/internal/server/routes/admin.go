@@ -802,6 +802,8 @@ func registerSettingsRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpA
 		// 流超时处理配置
 		adminSettings.GET("/stream-timeout", h.Admin.Setting.GetStreamTimeoutSettings)
 		adminSettings.PUT("/stream-timeout", h.Admin.Setting.UpdateStreamTimeoutSettings)
+		adminSettings.GET("/anthropic-disconnect-drain", h.Admin.Setting.GetAnthropicDisconnectDrainSettings)
+		adminSettings.PUT("/anthropic-disconnect-drain", h.Admin.Setting.UpdateAnthropicDisconnectDrainSettings)
 		// OpenAI/Codex 响应头超时配置
 		adminSettings.GET("/openai-response-header-timeout", h.Admin.Setting.GetOpenAIResponseHeaderTimeoutSettings)
 		adminSettings.PUT("/openai-response-header-timeout", h.Admin.Setting.UpdateOpenAIResponseHeaderTimeoutSettings)

@@ -143,6 +143,17 @@ func TestForwardListModels_APIKeyForwardsToBaseURL(t *testing.T) {
 	require.Equal(t, "sk-pool", upstream.lastReq.Header.Get("x-goog-api-key"))
 }
 
+func TestForwardGetModel_GeminiAPIKeyTaggedModel(t *testing.T) {
+	upstream := &httpUpstreamRecorder{resp: vertexModelsJSONResponse(http.StatusOK, `{"name":"models/[官逆]gemini-3.1-pro"}`)}
+	svc := newGeminiModelsEndpointsTestService(nil, upstream)
+	account := &Account{Platform: PlatformGemini, Type: AccountTypeAPIKey, Credentials: map[string]any{"api_key": "test-key"}}
+
+	res, err := svc.ForwardGetModel(context.Background(), account, "[官逆]gemini-3.1-pro")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, res.StatusCode)
+	require.Equal(t, "/v1beta/models/%5B%E5%AE%98%E9%80%86%5Dgemini-3.1-pro", upstream.lastReq.URL.RequestURI())
+}
+
 func TestForwardGetModel_VertexServiceAccountLooksUpModelList(t *testing.T) {
 	listBody := `{"publisherModels":[{"name":"publishers/google/models/gemini-3.8-flash"}]}`
 

@@ -157,6 +157,31 @@ const formatSystemLogDetail = (row: OpsSystemLog) => {
   if (row.model) corrParts.push(`model=${row.model}`)
   if (corrParts.length > 0) parts.push(corrParts.join(' '))
 
+  if (row.component === 'gateway.billing.audit') {
+    // Only render known correlation fields and counters. Never dump raw headers or bodies.
+    for (const key of [
+      'billing_request_id', 'upstream_request_id', 'upstream_usage_id', 'disconnect_reason',
+      'disconnected_at', 'end_reason', 'drain_ms', 'usage_status', 'final_usage', 'timed_out',
+      'needs_review', 'billing_success', 'newly_applied', 'quoted_cost'
+    ]) {
+      const value = getExtraString(extra, key)
+      if (value) parts.push(`${key}=${value}`)
+    }
+    for (const key of ['before_disconnect', 'observed_usage']) {
+      const snapshot = extra[key]
+      if (!snapshot?.usage) continue
+      for (const field of ['input', 'output']) {
+        const count = snapshot.usage[`${field}_tokens`]
+        if (snapshot[`${field}_known`] === true && Number.isInteger(count)) {
+          parts.push(`${key}.${field}=${count}`)
+        }
+      }
+    }
+    if (Number.isInteger(extra.billable_usage?.output_tokens)) {
+      parts.push(`billable_output=${extra.billable_usage.output_tokens}`)
+    }
+  }
+
   const errors = getExtraString(extra, 'errors')
   if (errors) parts.push(`errors=${errors}`)
   const err = getExtraString(extra, 'err') || getExtraString(extra, 'error')

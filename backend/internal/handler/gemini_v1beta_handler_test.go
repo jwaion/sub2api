@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
@@ -14,6 +15,31 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+func TestGeminiV1BetaModels_ForwardsTaggedModel(t *testing.T) {
+	const model = "[Vertex AI Express]gemini-4-argon"
+	f := newGatewayGeminiEnvelopeFixture(t, false, false)
+	f.account.Platform = service.PlatformGemini
+	f.account.Type = service.AccountTypeAPIKey
+	f.account.Credentials["base_url"] = strings.TrimSuffix(f.account.GetCredential("base_url"), "/tenant/v1")
+	f.account.Credentials["model_mapping"] = map[string]any{"[官逆]gemini-4-argon": model}
+	f.scheduler.accounts = []*service.Account{f.account}
+
+	router := gin.New()
+	router.POST("/v1beta/models/*modelAction", func(c *gin.Context) {
+		c.Keys = f.c.Keys
+		f.handler.GeminiV1BetaModels(c)
+	})
+	req := httptest.NewRequest(http.MethodPost, "/v1beta/models/%5B%E5%AE%98%E9%80%86%5Dgemini-4-argon:generateContent", f.c.Request.Body)
+	req.Header = f.c.Request.Header
+	router.ServeHTTP(f.rec, req.WithContext(f.c.Request.Context()))
+
+	require.Equal(t, http.StatusOK, f.rec.Code, f.rec.Body.String())
+	upstream := f.peerReq.Load()
+	require.NotNil(t, upstream)
+	require.Equal(t, "/v1beta/models/%5BVertex%20AI%20Express%5Dgemini-4-argon:generateContent", upstream.RequestURI)
+	require.Equal(t, "/v1beta/models/"+model+":generateContent", upstream.URL.Path)
+}
 
 func TestGeminiV1BetaListModels_AllowlistFiltersNativeResponse(t *testing.T) {
 	body := []byte(`{"models":[{"name":"models/gemini-2.5-pro"},{"name":"models/gemini-2.5-flash"}],"nextPageToken":"next"}`)

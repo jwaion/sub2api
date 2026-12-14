@@ -527,6 +527,15 @@ func (r *accountRepository) ExistsByID(ctx context.Context, id int64) (bool, err
 	return exists, nil
 }
 
+// AnthropicDrainAccountActive reads only administrative state, without
+// loading credentials or treating a transient rate limit as a revocation.
+func (r *accountRepository) AnthropicDrainAccountActive(ctx context.Context, id int64) (bool, error) {
+	return r.client.Account.Query().Where(
+		dbaccount.IDEQ(id), dbaccount.StatusEQ(service.StatusActive),
+		dbaccount.SchedulableEQ(true), dbaccount.DeletedAtIsNil(),
+	).Exist(ctx)
+}
+
 func (r *accountRepository) GetByCRSAccountID(ctx context.Context, crsAccountID string) (*service.Account, error) {
 	if crsAccountID == "" {
 		return nil, nil

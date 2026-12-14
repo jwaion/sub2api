@@ -443,7 +443,7 @@ func (s *ConcurrencyService) AcquireAccountSlot(ctx context.Context, accountID i
 		return &AcquireResult{
 			Acquired:  true,
 			RequestID: requestID,
-			ReleaseFunc: keepDrainingSlot(ctx, func(ctx context.Context) (bool, error) {
+			ReleaseFunc: s.keepRequestSlot(ctx, "account", accountID, requestID, func(ctx context.Context) (bool, error) {
 				return s.cache.AcquireAccountSlot(ctx, accountID, maxConcurrency, requestID)
 			}, func() {
 				bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -481,7 +481,7 @@ func (s *ConcurrencyService) AcquireUserSlot(ctx context.Context, userID int64, 
 		return &AcquireResult{
 			Acquired:  true,
 			RequestID: requestID,
-			ReleaseFunc: keepDrainingSlot(ctx, func(ctx context.Context) (bool, error) {
+			ReleaseFunc: s.keepRequestSlot(ctx, "user", userID, requestID, func(ctx context.Context) (bool, error) {
 				return s.cache.AcquireUserSlot(ctx, userID, maxConcurrency, requestID)
 			}, func() {
 				bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -614,7 +614,7 @@ func (s *ConcurrencyService) TrackAPIKeySlotOwned(ctx context.Context, apiKeyID 
 		logger.LegacyPrintf("service.concurrency", "Warning: failed to track api key slot for %d (req=%s): %v", apiKeyID, requestID, err)
 	}
 
-	if HoldsDrainingSlot(ctx) {
+	if HoldsDrainingSlot(ctx) || anthropicSlots(ctx) != nil {
 		// Stats-only key slots must keep renewing until the drain owner releases them.
 		ctx = context.WithoutCancel(ctx)
 	}

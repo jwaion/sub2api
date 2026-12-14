@@ -11,6 +11,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
+	"go.uber.org/zap"
 )
 
 func (s *GatewayService) getUserGroupRateMultiplier(ctx context.Context, userID, groupID int64, groupDefaultMultiplier float64) float64 {
@@ -1067,6 +1068,9 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 	}
 
 	captureGatewayProcurementCost(usageLog, account)
+	if usageLog.ProcurementCostSnapshot != nil {
+		usageLog.ProcurementCostSnapshot.AnthropicStream = result.AnthropicStream
+	}
 	simpleModeKeyRateLimitOnly := simpleModeKeyRateLimitBillingEnabled(s.cfg, apiKey)
 	if s.cfg != nil && s.cfg.RunMode == config.RunModeSimple && !simpleModeKeyRateLimitOnly {
 		writeUsageLogBestEffort(ctx, s.usageLogRepo, usageLog, "service.gateway")
@@ -1076,7 +1080,7 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 	}
 
 	requestID := usageLog.RequestID
-	_, billingErr := applyUsageBilling(ctx, requestID, usageLog, &postUsageBillingParams{
+	applied, billingErr := applyUsageBilling(ctx, requestID, usageLog, &postUsageBillingParams{
 		Cost:                       cost,
 		User:                       user,
 		APIKey:                     apiKey,
@@ -1090,6 +1094,21 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 		SimpleModeKeyRateLimitOnly: simpleModeKeyRateLimitOnly,
 	}, s.billingDeps(), s.usageBillingRepo)
 
+	if audit := result.AnthropicStream; audit != nil {
+		event := "gateway.disconnect_billing_completed"
+		if !applied {
+			event = "gateway.disconnect_billing_not_applied"
+		}
+		if billingErr != nil {
+			event = "gateway.disconnect_usage_unsettled"
+			failed := *audit
+			failed.NeedsReview = true
+			audit = &failed
+		}
+		audit.log(ctx, account.ID, result.Model, event, zap.String("billing_request_id", requestID),
+			zap.Bool("billing_success", applied && billingErr == nil), zap.Bool("newly_applied", applied), zap.Float64("quoted_cost", usageLog.ActualCost),
+			zap.Any("billable_usage", result.Usage))
+	}
 	if billingErr != nil {
 		return billingErr
 	}

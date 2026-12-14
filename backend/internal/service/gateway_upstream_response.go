@@ -810,6 +810,7 @@ func writeGatewayErrorResponse(c *gin.Context, status int, errType, message stri
 
 // streamingResult 流式响应结果
 type streamingResult struct {
+	audit            *AnthropicStreamAudit
 	passthroughUsage *AnthropicPayloadUsage
 	usageUnavailable bool // No upstream usage fields were observed; explicit zero remains available.
 	usage            *ClaudeUsage
@@ -831,12 +832,12 @@ func (u *ClaudeUsage) hasObservedTokens() bool {
 // partialStreamUsageResult 在流式转发中途出错时，把已观测到 usage 的部分结果包装为
 // ForwardResult（与错误一起返回给 handler 记录）。上游一旦下发过 message_start，
 // input/cache token 就已计量，直接丢弃会让请求完全漏记漏计费（issue #5148）。
-// 无已观测 usage 时返回 nil。
+// 普通 Claude 的异常审计可携带未知用量，供 handler 保留预留并记录待核对。
 //
 // 不变式：UpstreamFailoverError 必须保持 result=nil——failover 重试成功后按成功请求
 // 计费，若同时返回部分 usage 会造成双重计费，此处显式拦截兜底。
 func partialStreamUsageResult(c *gin.Context, resp *http.Response, streamResult *streamingResult, model, upstreamModel string, startTime time.Time, err error) *ForwardResult {
-	if streamResult == nil || !streamResult.usage.hasObservedTokens() {
+	if streamResult == nil || (!streamResult.usage.hasObservedTokens() && streamResult.audit == nil) {
 		return nil
 	}
 	var failoverErr *UpstreamFailoverError
@@ -847,6 +848,8 @@ func partialStreamUsageResult(c *gin.Context, resp *http.Response, streamResult 
 		RequestID:                     resp.Header.Get("x-request-id"),
 		UpstreamHeaders:               resp.Header,
 		Usage:                         *streamResult.usage,
+		AnthropicStream:               streamResult.audit,
+		UsageUnavailable:              streamResult.unavailable(),
 		Model:                         model,
 		UpstreamModel:                 upstreamModel,
 		UpstreamResponseModel:         observedUpstreamResponseModel(c),
@@ -910,7 +913,7 @@ func sseEventNeedsJSONParse(eventName string, data []byte, useNoopDeltaKeepalive
 	return bytes.Contains(data, sseUsageFieldBytes)
 }
 
-func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http.Response, c *gin.Context, account *Account, startTime time.Time, originalModel, mappedModel string, mimicClaudeCode bool) (*streamingResult, error) {
+func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http.Response, c *gin.Context, account *Account, startTime time.Time, originalModel, mappedModel string, mimicClaudeCode bool) (result *streamingResult, streamErr error) {
 	// Stop the upstream read as soon as forwarding ends, including silent upstreams.
 	defer func() { _ = resp.Body.Close() }()
 	observer := upstreamResponseModelObserverFromContext(c)
@@ -942,8 +945,57 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 
 	usage := &ClaudeUsage{}
 	var firstTokenMs *int
+	clientCtx := c.Request.Context()
+	drain, _ := ctx.Value(anthropicDrainKey{}).(*anthropicDrain)
+	var forced <-chan struct{}
+	if drain != nil {
+		forced = drain.upstream.Done()
+	}
+	track := ordinaryClaudeStream(account, mappedModel)
+	var meter anthropicStreamMeter
+	endReason := "upstream_eof"
+	deliveryReason := "client_context"
+	var upstreamFailure error
+	var queued *anthropicScanEvent
+	defer func() {
+		if !track || result == nil || result.audit != nil {
+			return
+		}
+		snapshot := meter.snapshot()
+		// Keep the existing normalized counters on successful streams, except
+		// for explicit zero (the legacy parser ignores non-positive deltas).
+		if snapshot.DeltaOutput && snapshot.Usage.OutputTokens == 0 {
+			usage.OutputTokens = 0
+		}
+		if snapshot.Invalid {
+			*usage = snapshot.Usage
+		}
+		if snapshot.Final && streamErr == nil {
+			return
+		}
+		a := streamAuditIDs(account, resp.Header)
+		a.finish(ctx, account.ID, originalModel, snapshot, endReason, false)
+		result.audit = a
+	}()
 	scanner := bufio.NewScanner(resp.Body)
-	scanner.Split(anthropicSSELineSplit())
+	split := anthropicSSELineSplit()
+	if drain != nil {
+		// The live relay can accept very large content lines. Once the peer
+		// leaves, cap even an unterminated line at the passive usage limit.
+		scanner.Split(func(data []byte, eof bool) (int, []byte, error) {
+			n, line, err := split(data, eof)
+			if len(line) > anthropicPayloadObservationLimit || (n == 0 && len(data) > anthropicPayloadObservationLimit) {
+				select {
+				case <-drain.disconnected:
+					return 0, nil, errAnthropicSSEFrameTooLarge
+				default:
+				}
+			}
+			return n, line, err
+		})
+	} else {
+		scanner.Split(split)
+	}
 	// 设置更大的buffer以处理长行
 	maxLineSize := defaultMaxLineSize
 	if s.cfg != nil && s.cfg.Gateway.MaxLineSize > 0 {
@@ -952,14 +1004,10 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 	scanBuf := getSSEScannerBuf64K()
 	scanner.Buffer(scanBuf[:0], maxLineSize)
 
-	type scanEvent struct {
-		line string
-		err  error
-	}
 	// 独立 goroutine 读取上游，避免读取阻塞导致超时/keepalive无法处理
-	events := make(chan scanEvent, 16)
+	events := make(chan anthropicScanEvent, 16)
 	done := make(chan struct{})
-	sendEvent := func(ev scanEvent) bool {
+	sendEvent := func(ev anthropicScanEvent) bool {
 		select {
 		case events <- ev:
 			return true
@@ -974,12 +1022,12 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 		defer close(events)
 		for scanner.Scan() {
 			atomic.StoreInt64(&lastReadAt, time.Now().UnixNano())
-			if !sendEvent(scanEvent{line: scanner.Text()}) {
+			if !sendEvent(anthropicScanEvent{line: scanner.Text()}) {
 				return
 			}
 		}
 		if err := scanner.Err(); err != nil {
-			_ = sendEvent(scanEvent{err: err})
+			_ = sendEvent(anthropicScanEvent{err: err})
 		}
 	}(scanBuf)
 	defer close(done)
@@ -1033,10 +1081,17 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 	// 服务端 ExtractUpstreamErrorMessage 也能从透传的 body 中提取 message。
 	errorEventSent := false
 	sendErrorEvent := func(reason, message string) error {
+		if clientCtx.Err() != nil || ctx.Err() != nil {
+			deliveryReason = "client_context"
+			return context.Canceled
+		}
 		if errorEventSent {
 			return nil
 		}
 		errorEventSent = true
+		if track && upstreamFailure != nil && (reason == "response_too_large" || reason == "stream_read_error") {
+			MarkOpsStreamError(c, reason, message, http.StatusBadGateway)
+		}
 		if message == "" {
 			message = reason
 		}
@@ -1052,9 +1107,15 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 			body = []byte(fmt.Sprintf(`{"type":"error","error":{"type":%q,"message":%q}}`, reason, message))
 		}
 		prepareHeaders()
+		deliveryReason = "write_error"
 		if _, err := fmt.Fprintf(w, "event: error\ndata: %s\n\n", body); err != nil {
 			return err
 		}
+		if clientCtx.Err() != nil || ctx.Err() != nil {
+			deliveryReason = "client_context"
+			return context.Canceled
+		}
+		deliveryReason = "flush_error"
 		return FlushGatewayResponse(w)
 	}
 
@@ -1095,6 +1156,14 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 			return nil, "", false, nil, nil
 		}
 		decoded, known := status.decodeFrame(eventName, dataLine)
+		if track {
+			if status.protocolFailure != "" {
+				meter.observe(eventName, dataLine)
+				meter.observed.Invalid = true
+			} else if known {
+				meter.observe(decoded.Type, dataLine)
+			}
+		}
 		if status.protocolFailure != "" {
 			return nil, "", false, nil, errors.New("stream usage incomplete: " + status.protocolFailure)
 		}
@@ -1274,21 +1343,80 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 	}
 
 	clientGone := func(cause error) (*streamingResult, error) {
-		logger.LegacyPrintf("service.gateway", "Client disconnected; stopping upstream stream: account=%d observed_input=%d observed_output=%d", account.ID, usage.InputTokens, usage.OutputTokens)
-		result := &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: true}
-		return result, fmt.Errorf("stream usage incomplete: client disconnected: %w", cause)
+		r := &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: true}
+		disconnectErr := fmt.Errorf("stream usage incomplete: client disconnected: %w", cause)
+		if upstreamFailure != nil {
+			disconnectErr = errors.Join(upstreamFailure, disconnectErr)
+		}
+		if !track {
+			return r, disconnectErr
+		}
+		before := meter.snapshot()
+		at := time.Now()
+		if drain != nil {
+			drain.begin(deliveryReason)
+			at = drain.started
+			if drain.held != nil {
+				deliveryReason = drain.reason
+				before = *drain.held
+			}
+		}
+		// The charge is frozen here. Only the audit meter changes while draining.
+		*usage = before.Usage
+		a := streamAuditIDs(account, resp.Header)
+		a.BeforeDisconnect = &before
+		a.DisconnectedAt = &at
+		a.DisconnectReason = deliveryReason
+		a.Observed = before
+		a.log(ctx, account.ID, originalModel, "gateway.client_disconnected")
+		draining := false
+		switch {
+		case upstreamFailure != nil: // preserve upstream error if the notification also failed
+		case before.Final:
+			endReason = "final_usage"
+		case status.sawTerminal:
+			endReason = "message_stop"
+		case drain == nil:
+			endReason = "disabled"
+		case drain.stopped() != "":
+			endReason = drain.stopped()
+		default:
+			draining = true
+			a.log(ctx, account.ID, originalModel, "gateway.disconnect_drain_started")
+			endReason = drain.read(&meter, pendingEventLines, queued, events, min(maxLineSize, anthropicPayloadObservationLimit))
+		}
+		observed := meter.snapshot()
+		if drain != nil && drain.held != nil && !observed.Any {
+			observed = before
+		}
+		if observed.Final && observed.Usage.OutputTokens < usage.OutputTokens {
+			usage.OutputTokens = observed.Usage.OutputTokens
+		}
+		a.finish(ctx, account.ID, originalModel, observed, endReason, draining)
+		r.audit = a
+		return r, disconnectErr
 	}
 	flushToolCarry := func() error {
 		if toolNameRestorer == nil || !c.Writer.Written() || status.clientDisconnected || c.Request.Context().Err() != nil || ctx.Err() != nil {
 			return nil
 		}
 		for _, data := range toolNameRestorer.flush() {
+			if clientCtx.Err() != nil || ctx.Err() != nil {
+				deliveryReason = "client_context"
+				return context.Canceled
+			}
 			block := "event: content_block_delta\ndata: " + string(data) + "\n\n"
+			deliveryReason = "write_error"
 			if _, err := io.WriteString(w, reverseToolNamesIfPresentString(c, block)); err != nil {
 				status.clientDisconnected = true
 				return err
 			}
 		}
+		if clientCtx.Err() != nil || ctx.Err() != nil {
+			deliveryReason = "client_context"
+			return context.Canceled
+		}
+		deliveryReason = "flush_error"
 		if err := FlushGatewayResponse(w); err != nil {
 			status.clientDisconnected = true
 			return err
@@ -1306,6 +1434,12 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 			mergeSSEUsagePatch(usage, usagePatch)
 		}
 		if err != nil {
+			upstreamFailure = err
+			endReason = "protocol_error"
+			var semantic *sseStreamErrorEventError
+			if errors.As(err, &semantic) {
+				endReason = "upstream_error"
+			}
 			if flushErr := flushToolCarry(); flushErr != nil {
 				return flushErr
 			}
@@ -1351,11 +1485,23 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 				_, _ = terminalFrames.WriteString(block)
 				continue
 			}
+			if clientCtx.Err() != nil || ctx.Err() != nil {
+				status.clientDisconnected = true
+				deliveryReason = "client_context"
+				return context.Canceled
+			}
 			prepareHeaders()
+			deliveryReason = "write_error"
 			if _, err := io.WriteString(w, reverseToolNamesIfPresentString(c, block)); err != nil {
 				status.clientDisconnected = true
 				return err
 			}
+			if clientCtx.Err() != nil || ctx.Err() != nil {
+				status.clientDisconnected = true
+				deliveryReason = "client_context"
+				return context.Canceled
+			}
+			deliveryReason = "flush_error"
 			if err := FlushGatewayResponse(w); err != nil {
 				status.clientDisconnected = true
 				return err
@@ -1365,8 +1511,11 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 		}
 		return nil
 	}
-	clientCtx := c.Request.Context()
 	for {
+		deliveryReason = "client_context"
+		if drain != nil && drain.held != nil {
+			return clientGone(context.Canceled)
+		}
 		// Give cancellation priority over a busy stream or a timeout tick.
 		if err := clientCtx.Err(); err != nil {
 			return clientGone(err)
@@ -1379,12 +1528,22 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 			return clientGone(clientCtx.Err())
 		case <-ctx.Done():
 			return clientGone(ctx.Err())
-		case ev, ok := <-events:
-			if err := clientCtx.Err(); err != nil {
-				return clientGone(err)
+		case <-forced:
+			if ctx.Err() != nil || clientCtx.Err() != nil {
+				return clientGone(context.Canceled)
 			}
-			if err := ctx.Err(); err != nil {
-				return clientGone(err)
+			endReason = drain.stopped()
+			return &streamingResult{usage: usage, firstTokenMs: firstTokenMs}, context.Cause(drain.upstream)
+		case ev, ok := <-events:
+			if clientCtx.Err() != nil || ctx.Err() != nil {
+				if ok {
+					queued = &ev
+				}
+				return clientGone(context.Canceled)
+			}
+			if drain != nil && drain.upstream.Err() != nil {
+				endReason = drain.stopped()
+				return &streamingResult{usage: usage, firstTokenMs: firstTokenMs}, context.Cause(drain.upstream)
 			}
 			if !ok {
 				if err := consumePending(); err != nil {
@@ -1393,13 +1552,17 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 					}
 					return &streamingResult{usage: usage, firstTokenMs: firstTokenMs}, err
 				}
+				if status.sawTerminal {
+					endReason = "message_stop"
+				}
 				if err := flushToolCarry(); err != nil {
 					return clientGone(err)
 				}
 				status.readErr = io.EOF
 				if failure := status.failure(); failure != nil {
-					// An empty stream leaves no client message or measured usage to preserve.
-					if failure.errType == "stream_incomplete" && !c.Writer.Written() && !sawUpstreamLine && !usage.hasObservedTokens() && !claudeToolRecoveryResent(c) {
+					// An accepted but empty 2xx is ambiguous. In protected mode
+					// keep the attempt for reconciliation instead of replaying it.
+					if drain == nil && failure.errType == "stream_incomplete" && !c.Writer.Written() && !sawUpstreamLine && !usage.hasObservedTokens() && !claudeToolRecoveryResent(c) {
 						appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
 							ProxyID: opsUpstreamProxyID(account), ProxyName: opsUpstreamProxyName(account),
 							Platform: account.Platform, AccountID: account.ID, AccountName: account.Name,
@@ -1411,6 +1574,7 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 							ResponseBody: []byte(`{"type":"error","error":{"type":"stream_incomplete","message":"upstream stream ended without a terminal event"}}`),
 						}
 					}
+					upstreamFailure = failure.err
 					MarkOpsStreamError(c, failure.errType, failure.message, http.StatusBadGateway)
 					MarkResponseCommitted(c)
 					if err := sendErrorEvent(failure.errType, failure.message); err != nil {
@@ -1418,18 +1582,30 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 					}
 					return &streamingResult{usage: usage, firstTokenMs: firstTokenMs}, failure.err
 				}
+				if clientCtx.Err() != nil || ctx.Err() != nil {
+					deliveryReason = "client_context"
+					return clientGone(context.Canceled)
+				}
 				prepareHeaders()
+				deliveryReason = "write_error"
 				if _, err := io.WriteString(w, reverseToolNamesIfPresentString(c, terminalFrames.String())); err != nil {
 					return clientGone(err)
 				}
+				if clientCtx.Err() != nil || ctx.Err() != nil {
+					deliveryReason = "client_context"
+					return clientGone(context.Canceled)
+				}
+				deliveryReason = "flush_error"
 				if err := FlushGatewayResponse(w); err != nil {
 					return clientGone(err)
 				}
 				return &streamingResult{usage: usage, firstTokenMs: firstTokenMs}, nil
 			}
 			if ev.err != nil {
+				endReason = "upstream_read_error"
+				upstreamFailure = ev.err
 				// 检测 context 取消（客户端断开会导致 context 取消，进而影响上游读取）
-				if errors.Is(ev.err, context.Canceled) || errors.Is(ev.err, context.DeadlineExceeded) {
+				if !track && (errors.Is(ev.err, context.Canceled) || errors.Is(ev.err, context.DeadlineExceeded)) {
 					return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: true}, fmt.Errorf("stream usage incomplete: %w", ev.err)
 				}
 				// 客户端未断开，正常的错误处理
@@ -1447,7 +1623,7 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 				// 默认 *net.OpError 的 Error() 会泄露内部 IP/端口和上游地址。完整 ev.err
 				// 仅在下方 LegacyPrintf 内部日志中保留供运维诊断。
 				disconnectMsg := "upstream stream disconnected: " + sanitizeStreamError(ev.err)
-				if !c.Writer.Written() && !usage.hasObservedTokens() && !claudeToolRecoveryResent(c) {
+				if drain == nil && !c.Writer.Written() && !usage.hasObservedTokens() && !claudeToolRecoveryResent(c) {
 					logger.LegacyPrintf("service.gateway", "Upstream stream read error before any client output (account=%d), failing over: %v", account.ID, ev.err)
 					body, _ := json.Marshal(map[string]any{
 						"type": "error",
@@ -1489,6 +1665,8 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 				continue
 			}
 			if len(line)+1 > maxLineSize-pendingBytes {
+				endReason = "frame_limit"
+				upstreamFailure = errAnthropicSSEFrameTooLarge
 				if err := sendErrorEvent("response_too_large", "upstream SSE frame exceeds size limit"); err != nil {
 					return clientGone(err)
 				}
@@ -1498,11 +1676,19 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 			pendingEventLines = append(pendingEventLines, line)
 
 		case <-intervalCh:
+			if clientCtx.Err() != nil || ctx.Err() != nil {
+				return clientGone(context.Canceled)
+			}
 			lastRead := time.Unix(0, atomic.LoadInt64(&lastReadAt))
 			if time.Since(lastRead) < streamInterval {
 				continue
 			}
 			logger.LegacyPrintf("service.gateway", "Stream data interval timeout: account=%d model=%s interval=%s", account.ID, originalModel, streamInterval)
+			endReason = "upstream_idle_timeout"
+			upstreamFailure = errors.New("stream data interval timeout")
+			if track {
+				MarkOpsStreamError(c, "stream_timeout", upstreamFailure.Error(), http.StatusGatewayTimeout)
+			}
 			// 处理流超时，可能标记账户为临时不可调度或错误状态
 			if s.rateLimitService != nil {
 				s.rateLimitService.HandleStreamTimeout(ctx, account, originalModel)
@@ -1510,9 +1696,12 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 			if err := sendErrorEvent("stream_timeout", fmt.Sprintf("upstream stream idle for %s", streamInterval)); err != nil {
 				return clientGone(err)
 			}
-			return &streamingResult{usage: usage, firstTokenMs: firstTokenMs}, fmt.Errorf("stream data interval timeout")
+			return &streamingResult{usage: usage, firstTokenMs: firstTokenMs}, upstreamFailure
 
 		case <-keepaliveCh:
+			if clientCtx.Err() != nil || ctx.Err() != nil {
+				return clientGone(context.Canceled)
+			}
 			if time.Since(lastDataAt) < keepaliveInterval {
 				resetKeepaliveTimer()
 				continue
@@ -1526,9 +1715,15 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 				}
 			}
 			prepareHeaders()
+			deliveryReason = "heartbeat_write_error"
 			if _, werr := fmt.Fprint(w, keepaliveBlock); werr != nil {
 				return clientGone(werr)
 			}
+			if clientCtx.Err() != nil || ctx.Err() != nil {
+				deliveryReason = "client_context"
+				return clientGone(context.Canceled)
+			}
+			deliveryReason = "heartbeat_flush_error"
 			if err := FlushGatewayResponse(w); err != nil {
 				return clientGone(err)
 			}

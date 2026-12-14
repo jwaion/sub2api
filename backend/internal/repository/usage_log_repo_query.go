@@ -101,6 +101,7 @@ func (r *usageLogRepository) ListWithFilters(ctx context.Context, params paginat
 	conditions := make([]string, 0, 9)
 	args := make([]any, 0, 9)
 	conditions, args = appendUsageLogPlatformCondition(conditions, args, filters.Platform, "")
+	conditions, args = appendAnthropicStreamStatusCondition(conditions, args, filters.AnthropicStreamStatus, "")
 
 	if filters.UserID > 0 {
 		conditions = append(conditions, fmt.Sprintf("user_id = $%d", len(args)+1))
@@ -175,7 +176,7 @@ func upstreamModelMismatchCondition(column string, mismatch bool) string {
 }
 
 func shouldUseFastUsageLogTotal(filters UsageLogFilters) bool {
-	if filters.ExactTotal || filters.Platform != "" {
+	if filters.ExactTotal || filters.Platform != "" || filters.AnthropicStreamStatus != "" {
 		return false
 	}
 	// 强选择过滤下记录集通常较小，保留精确总数。

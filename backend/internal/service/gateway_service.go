@@ -721,6 +721,7 @@ type AudioUsage struct {
 }
 
 type ForwardResult struct {
+	AnthropicStream           *AnthropicStreamAudit
 	antiDistillationRequestID string
 	// Only a successfully completed Claude response can receive the opt-in floor.
 	ProbePenaltyEligible bool

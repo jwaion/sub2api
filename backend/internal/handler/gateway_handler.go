@@ -283,6 +283,15 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 		userQueueStream = false
 	}
 
+	// Account selection happens after user admission. These hooks stay
+	// dormant for all paths except an opted-in ordinary Anthropic stream.
+	var drainSlots bool
+	if reqStream {
+		ctx, enabled := h.gatewayService.PrepareAnthropicStreamDrain(c.Request.Context())
+		drainSlots = enabled
+		c.Request = c.Request.WithContext(ctx)
+	}
+
 	// 1. 首先获取用户并发槽位
 	userReleaseFunc, err := h.concurrencyHelper.AcquireUserSlotWithWait(c, subject.UserID, subject.Concurrency, apiKey.ID, apiKey.ConcurrencyLimit, userQueueStream, &streamStarted)
 	if err != nil {
@@ -1043,6 +1052,11 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			}
 			// 账号槽位/等待计数需要在超时或断开时安全回收
 			accountReleaseFunc = wrapReleaseOnDone(c.Request.Context(), accountReleaseFunc)
+			if drainSlots && accountReleaseFunc != nil {
+				// The explicit release below handles retries. This idempotent
+				// fallback also covers early validation exits and panics.
+				defer accountReleaseFunc()
+			}
 
 			// ===== 用户消息串行队列 START =====
 			var queueRelease func()
@@ -1092,6 +1106,9 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 
 			// 用 wrapReleaseOnDone 确保 context 取消时自动释放（仅 serialize 模式有 queueRelease）
 			queueRelease = wrapReleaseOnDone(c.Request.Context(), queueRelease)
+			if drainSlots && queueRelease != nil {
+				defer queueRelease()
+			}
 			// 注入回调到 ParsedRequest：使用外层 wrapper 以便提前清理 AfterFunc
 			attemptParsedReq.OnUpstreamAccepted = queueRelease
 			// ===== 用户消息串行队列 END =====
@@ -1229,7 +1246,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				if err == nil {
 					err = probeResponse.validate()
 				}
-				if err != nil && probeResponse.size >= 0 {
+				if err != nil && probeResponse.size >= 0 && (result == nil || !result.ClientDisconnect) && c.Request.Context().Err() == nil {
 					if probeResponse.status >= http.StatusBadRequest {
 						_ = probeResponse.finish(nil)
 					} else {
@@ -1353,8 +1370,16 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 					}
 					return
 				}
-				h.submitUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
+				submit := h.submitUsageRecordTask
+				if result.AnthropicStream != nil {
+					submit = h.submitMandatoryUsageRecordTask
+				}
+				reservation := service.InflightReservationFromContext(c.Request.Context())
+				submit(c.Request.Context(), func(ctx context.Context) {
 					if billingErr := record(ctx); billingErr != nil {
+						if result.AnthropicStream != nil {
+							reservation.HoldUntilExpiry()
+						}
 						reqLog.Error("gateway.record_usage_failed", zap.Error(billingErr))
 					}
 				})
@@ -1366,6 +1391,19 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 						submitForwardUsage(result)
 					}
 					reqLog.Warn("gateway.passthrough_terminated", zap.Int64("account_id", account.ID), zap.Bool("client_canceled", c.Request.Context().Err() != nil))
+					return
+				}
+
+				// Disconnects are terminal, including failed Write/Flush with a
+				// still-live HTTP context. Never emit a fallback frame or retry.
+				if (result != nil && result.ClientDisconnect && result.AnthropicStream != nil) ||
+					(reqStream && c.Request.Context().Err() != nil && h.gatewayService.AnthropicStreamDrainTimeout(requestCtx, account, attemptParsedReq.Model) > 0) {
+					if result != nil {
+						submitForwardUsage(result)
+						upstreamServedSession = true
+					}
+					// Ops keeps the first cause if an upstream error came first.
+					service.MarkOpsClientCancellation(c, true)
 					return
 				}
 

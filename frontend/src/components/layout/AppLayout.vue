@@ -1,24 +1,23 @@
 <template>
-  <div class="min-h-screen bg-gray-50 dark:bg-dark-950"
+  <div class="min-h-screen bg-[var(--clarity-outer)]"
     :class="{ 'customer-layout': !isAdmin }">
-    <!-- Background Decoration -->
-    <div v-if="isAdmin" class="pointer-events-none fixed inset-0 bg-mesh-gradient"></div>
-
     <!-- Sidebar -->
     <AppSidebar />
 
-    <!-- Main Content Area -->
+    <!-- Main Content Area (Inset Shell) -->
     <div
-      class="app-content relative min-h-screen transition-all duration-300"
-      :class="[sidebarCollapsed ? 'lg:ml-[72px]' : 'lg:ml-64']"
+      class="app-content relative min-h-screen transition-all duration-300 lg:p-2.5 lg:pl-0"
+      :class="[sidebarCollapsed ? 'lg:ml-[72px]' : 'lg:ml-56']"
     >
-      <!-- Header -->
-      <AppHeader />
+      <div class="clarity-canvas flex min-h-screen flex-col overflow-hidden bg-[var(--clarity-surface)] lg:min-h-[calc(100vh-1.25rem)] lg:rounded-[14px] lg:border lg:border-[var(--clarity-border)] lg:shadow-canvas">
+        <!-- Header -->
+        <AppHeader />
 
-      <!-- Main Content -->
-      <main class="p-4 md:p-6 lg:p-8">
-        <slot />
-      </main>
+        <!-- Main Content -->
+        <main class="flex-1 p-4 md:p-5 lg:p-6">
+          <slot />
+        </main>
+      </div>
     </div>
   </div>
 </template>

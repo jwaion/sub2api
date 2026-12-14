@@ -12,7 +12,7 @@ vi.mock('@/api/admin/siteTheme', () => ({ getSiteTheme: getTheme, updateSiteThem
 vi.mock('@/stores', () => ({ useAppStore: () => ({ showSuccess }) }))
 vi.mock('vue-i18n', async (original) => ({ ...(await original<typeof import('vue-i18n')>()), useI18n: () => ({ t: (key: string) => key, locale: ref('zh') }) }))
 
-const stored = { theme_primary: 'green', theme_neutral: 'zinc', theme_radius: 0.25, theme_font: 'inter', theme_default_mode: 'light' }
+const stored = { theme_primary: 'green', theme_neutral: 'stone', theme_radius: 0.25, theme_font: 'inter', theme_default_mode: 'light' }
 
 function css(): string {
   return document.getElementById(SITE_THEME_STYLE_ID)?.textContent ?? ''
@@ -84,8 +84,8 @@ describe('ThemeCustomizer', () => {
     const wrapper = await render()
     await wrapper.get('[data-testid="site-theme-reset"]').trigger('click')
     expect(updateTheme).not.toHaveBeenCalled()
-    expect(wrapper.get('[data-value="teal"]').attributes('aria-checked')).toBe('true')
-    expect(css()).toContain(`--ui-color-neutral-500:${paletteHex('slate', 500)};`)
+    expect(wrapper.get('[data-value="black"]').attributes('aria-checked')).toBe('true')
+    expect(css()).toContain(`--ui-color-neutral-500:${paletteHex('zinc', 500)};`)
     await wrapper.get('[data-testid="site-theme-save"]').trigger('click')
     await flushPromises()
     expect(updateTheme).toHaveBeenCalledWith({ ...DEFAULT_SITE_THEME })

@@ -65,6 +65,10 @@ describe('Connection hub (upstream SEC-3/5/11 scenarios adapted to native Key AP
     await wrapper.get('[data-testid="connect-manual"]').trigger('click')
     expect(wrapper.getComponent(UseKeyModal).props('allowMessagesDispatch')).toBe(true)
   })
+  it('preselects the client from the query string when valid', async () => {
+    const { wrapper } = await render('/connect?client=gemini')
+    expect(wrapper.get('[data-testid="connect-agent-card-gemini"]').attributes('aria-pressed')).toBe('true')
+  })
   it('keeps a newly created Key selected even when outside page one (source #865)', async () => {
     mocks.getById.mockResolvedValue(key(99, 'openai'))
     const { wrapper } = await render('/connect?key=99')

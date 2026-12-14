@@ -62,6 +62,7 @@ func (s *gatewayGeminiEnvelopeSlots) ReleaseUserSlot(context.Context, int64, str
 type gatewayGeminiEnvelopeFixture struct {
 	handler   *GatewayHandler
 	account   *service.Account
+	scheduler *fakeSchedulerCache
 	repo      *gatewayGeminiEnvelopeRepo
 	slots     *gatewayGeminiEnvelopeSlots
 	usage     *openAIWSUsageHandlerUsageLogRepoStub
@@ -69,6 +70,7 @@ type gatewayGeminiEnvelopeFixture struct {
 	c         *gin.Context
 	rec       *httptest.ResponseRecorder
 	peerCalls atomic.Int32
+	peerReq   atomic.Pointer[http.Request]
 	peerCode  int
 	peerBody  string
 	cancel    context.CancelFunc
@@ -81,6 +83,7 @@ func newGatewayGeminiEnvelopeFixture(t *testing.T, stream, batch bool) *gatewayG
 		peerBody: `{"candidates":[{"content":{"parts":[{"text":"OK"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":2}}`}
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.peerCalls.Add(1)
+		f.peerReq.Store(r)
 		if r.Header.Get("x-goog-api-key") != "synthetic-gateway-key" {
 			t.Error("native Gemini transport lost its selected credential")
 		}
@@ -104,7 +107,8 @@ func newGatewayGeminiEnvelopeFixture(t *testing.T, stream, batch bool) *gatewayG
 	f.repo = &gatewayGeminiEnvelopeRepo{source: schedulerRepo}
 	f.slots = &gatewayGeminiEnvelopeSlots{}
 	concurrency := service.NewConcurrencyService(f.slots)
-	snapshot := service.NewSchedulerSnapshotService(&fakeSchedulerCache{}, nil, nil, nil, nil)
+	f.scheduler = &fakeSchedulerCache{}
+	snapshot := service.NewSchedulerSnapshotService(f.scheduler, nil, nil, nil, nil)
 	f.usage = &openAIWSUsageHandlerUsageLogRepoStub{created: make(chan *service.UsageLog, 2)}
 	f.billing = &compatStreamUsageBillingRepo{}
 	billingCache := service.NewBillingCacheService(newHandlerInflightCache(100), nil, nil, nil, nil, nil, cfg, nil)

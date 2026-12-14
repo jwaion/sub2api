@@ -168,6 +168,24 @@
           <Select v-model="filters.upstream_model_mismatch" :options="upstreamModelMismatchOptions" @change="emitChange" />
         </div>
 
+        <template v-if="mode === 'usage' && !observerMode && showActions">
+          <div data-testid="usage-stream-filter" class="w-full sm:w-56">
+            <label for="usage-stream-status" class="input-label">{{ t('admin.usage.streamAudit.title') }}</label>
+            <Select
+              id="usage-stream-status"
+              :model-value="filters.anthropic_stream_status ?? null"
+              :options="streamOptions"
+              :aria-label="t('admin.usage.streamAudit.title')"
+              @update:model-value="filters.anthropic_stream_status = $event || undefined"
+              @change="emitChange"
+            />
+          </div>
+          <div class="w-full sm:w-60">
+            <label for="usage-request-id" class="input-label">{{ t('admin.usage.streamAudit.requestFilter') }}</label>
+            <input id="usage-request-id" v-model.trim="filters.request_id" type="search" class="input" @change="emitChange" />
+          </div>
+        </template>
+
         <!-- Error Phase Filter (errors only) -->
         <div v-if="mode === 'errors'" class="w-full sm:w-auto sm:min-w-[180px]">
           <label class="input-label">{{ t('admin.ops.errorLog.type') }}</label>
@@ -204,7 +222,7 @@
         </button>
         <slot name="after-reset" />
         <template v-if="mode === 'usage'">
-          <button v-if="!observerMode" type="button" @click="$emit('cleanup')" :disabled="!!filters.platform" :title="filters.platform ? t('admin.usage.platformCleanupUnavailable') : undefined" class="btn btn-danger">
+          <button v-if="!observerMode" type="button" @click="$emit('cleanup')" :disabled="!!cleanupRestriction" :title="cleanupRestriction" class="btn btn-danger">
             {{ t('admin.usage.cleanup.button') }}
           </button>
           <button type="button" @click="$emit('export')" :disabled="exporting" class="btn btn-primary">
@@ -229,6 +247,7 @@ import NewFeatureBadge from '@/components/common/NewFeatureBadge.vue'
 import { NEW_FEATURE_NOTICES } from '@/constants/newFeatureNotices'
 import { CONCRETE_PLATFORM_OPTIONS } from '@/constants/platforms'
 import type { SimpleUser } from '@/api/admin/usage'
+import type { AnthropicStreamFilter } from '@/types'
 
 type ModelValue = Record<string, any>
 
@@ -267,6 +286,11 @@ const emit = defineEmits([
 const { t } = useI18n()
 const observerMode = inject(observerUsageContext, false)
 const filters = toRef(props, 'modelValue')
+const cleanupRestriction = computed(() => {
+  if (filters.value.platform) return t('admin.usage.platformCleanupUnavailable')
+  if (filters.value.anthropic_stream_status || filters.value.request_id) return t('admin.usage.streamAudit.cleanupUnavailable')
+  return undefined
+})
 
 const userSearchRef = ref<HTMLElement | null>(null)
 const apiKeySearchRef = ref<HTMLElement | null>(null)
@@ -298,6 +322,13 @@ const modelOptions = computed<SelectOption[]>(() => [
   ...(props.modelOptions ?? []).map((m) => ({ value: m, label: m })),
 ])
 const showPlatformFilter = computed(() => !observerMode && (props.mode === 'usage' || props.mode === 'errors'))
+const streamFilters: AnthropicStreamFilter[] = [
+  'needs_review', 'any_disconnect', 'recovered', 'partial', 'timeout', 'interrupted', 'disconnected'
+]
+const streamOptions = computed<SelectOption[]>(() => [
+  { value: null, label: t('admin.usage.streamAudit.all') },
+  ...streamFilters.map(value => ({ value, label: t(`admin.usage.streamAudit.${value}`) })),
+])
 const platformOptions = computed<SelectOption[]>(() => [
   { value: null, label: t('admin.usage.allPlatforms') },
   ...CONCRETE_PLATFORM_OPTIONS,

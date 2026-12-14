@@ -1,11 +1,17 @@
-/* Customer workspace surfaces; admin layouts keep their existing appearance. */
-.customer-layout .sidebar { background: var(--signal-bg, #f9fafb); box-shadow: none; }
+/* Customer workspace surfaces aligned with Clarity Commerce Inset Shell. */
+.customer-layout .sidebar { background: var(--clarity-outer, #f4f5f7); box-shadow: none; }
 .customer-layout .sidebar-nav { padding-top: 4px; }
 .customer-layout .sidebar-section { margin-bottom: 16px; }
-.customer-layout .sidebar-link { border-radius: 6px; padding-top: 8px; padding-bottom: 8px; }
-.customer-layout .sidebar-link-active { background: rgb(var(--c-primary-50, 240 253 250)); box-shadow: none; }
+.customer-layout .sidebar-link { border-radius: 8px; padding-top: 8px; padding-bottom: 8px; }
+.customer-layout .sidebar-link-active {
+  background: var(--clarity-surface, #ffffff);
+  border-color: var(--clarity-border, #e5e7eb);
+  box-shadow: 0 1px 2px rgb(15 23 42 / 0.04);
+}
 .customer-layout .sidebar-logo { box-shadow: none; border-radius: 8px; }
-.customer-layout .btn-primary { background-image: none; box-shadow: none; }
-.customer-layout .card { box-shadow: 0 1px 2px rgb(0 0 0 / .03); }
-.dark .customer-layout .sidebar { background: var(--signal-surface, #111827); }
-.dark .customer-layout .sidebar-link-active { background: rgb(var(--c-primary-900, 19 78 74) / .25); }
+.customer-layout .card { box-shadow: 0 1px 2px rgb(15 23 42 / .04); }
+.dark .customer-layout .sidebar { background: var(--clarity-outer, #090b0f); }
+.dark .customer-layout .sidebar-link-active {
+  background: var(--clarity-surface, #11141b);
+  border-color: var(--clarity-border, #222734);
+}

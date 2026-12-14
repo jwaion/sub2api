@@ -11,6 +11,7 @@ import (
 	"net/textproto"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -1424,6 +1425,10 @@ type GatewayConfig struct {
 
 	// StreamDataIntervalTimeout: 流数据间隔超时（秒），0表示禁用
 	StreamDataIntervalTimeout int `mapstructure:"stream_data_interval_timeout"`
+	// 普通 Anthropic API Key 流断开后，按独立总预算等待最终 usage。账号列表为空时不限制账号。
+	AnthropicDisconnectDrainEnabled        bool    `mapstructure:"anthropic_disconnect_drain_enabled"`
+	AnthropicDisconnectDrainTimeoutSeconds int     `mapstructure:"anthropic_disconnect_drain_timeout_seconds"`
+	AnthropicDisconnectDrainAccountIDs     []int64 `mapstructure:"anthropic_disconnect_drain_account_ids"`
 	// ExcelBPSStreamDataIntervalTimeout: BPS 上游读取无进展超时（秒），0禁用。
 	ExcelBPSStateRedisEnabled         bool `mapstructure:"excel_bps_state_redis_enabled"`
 	ExcelBPSStreamDataIntervalTimeout int  `mapstructure:"excel_bps_stream_data_interval_timeout"`
@@ -1492,6 +1497,20 @@ type GatewayConfig struct {
 	// CNProviders: 国产 OpenAI 兼容供应商（kimi/zhipu/deepseek）的余额检测配置。
 	// 仅作用于 payg（按量付费）账号：周期探测余额，低于阈值则临时停调。
 	CNProviders GatewayCNProvidersConfig `mapstructure:"cn_providers"`
+}
+
+// AnthropicDisconnectDrainTimeout 返回该账号断开后的总续读预算。0 表示立即取消。
+func (c *GatewayConfig) AnthropicDisconnectDrainTimeout(accountID int64) time.Duration {
+	if c == nil || !c.AnthropicDisconnectDrainEnabled {
+		return 0
+	}
+	if ids := c.AnthropicDisconnectDrainAccountIDs; len(ids) > 0 && !slices.Contains(ids, accountID) {
+		return 0
+	}
+	if c.AnthropicDisconnectDrainTimeoutSeconds < 1 || c.AnthropicDisconnectDrainTimeoutSeconds > 900 {
+		return 0
+	}
+	return time.Duration(c.AnthropicDisconnectDrainTimeoutSeconds) * time.Second
 }
 
 type GatewayPrismBrowserConfig struct {
@@ -2319,6 +2338,18 @@ func load(allowMissingJWTSecret bool) (*Config, error) {
 		return nil, fmt.Errorf("validate config error: %w", err)
 	}
 	cfg.Gateway.APIKeyQueue = apiKeyQueueConfig
+	// 避免 YAML 里的小数被静默截断，导致续读预算或灰度账号偏离配置。
+	cfg.Gateway.AnthropicDisconnectDrainTimeoutSeconds, err = strictConfigInt(viper.Get("gateway.anthropic_disconnect_drain_timeout_seconds"))
+	if err != nil {
+		return nil, fmt.Errorf("gateway.anthropic_disconnect_drain_timeout_seconds: %w", err)
+	}
+	if ids, ok := viper.Get("gateway.anthropic_disconnect_drain_account_ids").([]any); ok {
+		for _, id := range ids {
+			if _, err := strictConfigInt(id); err != nil {
+				return nil, fmt.Errorf("gateway.anthropic_disconnect_drain_account_ids: %w", err)
+			}
+		}
+	}
 
 	cfg.RunMode = NormalizeRunMode(cfg.RunMode)
 	cfg.Database.MigrationMode = strings.ToLower(strings.TrimSpace(cfg.Database.MigrationMode))
@@ -3056,6 +3087,9 @@ func setDefaults() {
 	viper.SetDefault("gateway.concurrency_slot_ttl_minutes", 30) // 并发槽位过期时间（支持超长请求）
 	viper.SetDefault("gateway.api_key_slot_ttl_seconds", 0)      // 普通 API Key 槽位独立 TTL；0=继承 concurrency_slot_ttl_minutes
 	viper.SetDefault("gateway.stream_data_interval_timeout", 180)
+	viper.SetDefault("gateway.anthropic_disconnect_drain_enabled", false)
+	viper.SetDefault("gateway.anthropic_disconnect_drain_timeout_seconds", 180)
+	viper.SetDefault("gateway.anthropic_disconnect_drain_account_ids", []int64{})
 	viper.SetDefault("gateway.excel_bps_stream_data_interval_timeout", 120)
 	viper.SetDefault("gateway.excel_bps_state_redis_enabled", false)
 	viper.SetDefault("gateway.stream_keepalive_interval", 10)
@@ -4026,6 +4060,14 @@ func (c *Config) Validate() error {
 	if c.Gateway.StreamDataIntervalTimeout != 0 &&
 		(c.Gateway.StreamDataIntervalTimeout < 30 || c.Gateway.StreamDataIntervalTimeout > 300) {
 		return fmt.Errorf("gateway.stream_data_interval_timeout must be 0 or between 30-300 seconds")
+	}
+	if n := c.Gateway.AnthropicDisconnectDrainTimeoutSeconds; n < 1 || n > 900 {
+		return fmt.Errorf("gateway.anthropic_disconnect_drain_timeout_seconds must be between 1 and 900 seconds")
+	}
+	for _, id := range c.Gateway.AnthropicDisconnectDrainAccountIDs {
+		if id <= 0 {
+			return fmt.Errorf("gateway.anthropic_disconnect_drain_account_ids must contain positive IDs")
+		}
 	}
 	if n := c.Gateway.ExcelBPSStreamDataIntervalTimeout; n != 0 && (n < 30 || n > 300) {
 		return fmt.Errorf("gateway.excel_bps_stream_data_interval_timeout must be 0 or between 30-300 seconds")

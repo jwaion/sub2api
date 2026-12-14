@@ -660,6 +660,8 @@ DELETE	/api/v1/admin/settings/admin-api-keys/:id	secret	admin	route	false	false	
 PUT	/api/v1/admin/settings/admin-api-keys/:id	secret	admin	route	false	false	-
 DELETE	/api/v1/admin/settings/admin-api-keys/:id/record	secret	admin	route	false	false	-
 POST	/api/v1/admin/settings/admin-api-keys/:id/rotate	secret	admin	route	false	false	-
+GET	/api/v1/admin/settings/anthropic-disconnect-drain	read	admin	none	false	true	-
+PUT	/api/v1/admin/settings/anthropic-disconnect-drain	write	admin	none	false	true	-
 GET	/api/v1/admin/settings/astra-routing	read	admin	none	false	true	-
 PUT	/api/v1/admin/settings/astra-routing	write	admin	none	false	true	-
 GET	/api/v1/admin/settings/beta-policy	read	admin	none	false	true	-

@@ -32,6 +32,7 @@ type dashboardTrendCacheKey struct {
 	NativeCompactionV2    *bool  `json:"native_compaction_v2"`
 	BillingType           *int8  `json:"billing_type"`
 	UpstreamModelMismatch *bool  `json:"upstream_model_mismatch"`
+	AnthropicStreamStatus string `json:"anthropic_stream_status,omitempty"`
 }
 
 type dashboardModelGroupCacheKey struct {
@@ -49,6 +50,7 @@ type dashboardModelGroupCacheKey struct {
 	NativeCompactionV2    *bool  `json:"native_compaction_v2"`
 	BillingType           *int8  `json:"billing_type"`
 	UpstreamModelMismatch *bool  `json:"upstream_model_mismatch"`
+	AnthropicStreamStatus string `json:"anthropic_stream_status,omitempty"`
 }
 
 type dashboardEntityTrendCacheKey struct {
@@ -94,7 +96,7 @@ func (h *DashboardHandler) getUsageTrendCached(
 	nativeCompactionV2 *bool,
 	billingType *int8,
 	upstreamModelMismatch *bool,
-	platform string,
+	platform, anthropicStreamStatus string,
 ) ([]usagestats.TrendDataPoint, bool, error) {
 	key := mustMarshalDashboardCacheKey(dashboardTrendCacheKey{
 		StartTime:             startTime.UTC().Format(time.RFC3339Nano),
@@ -110,6 +112,7 @@ func (h *DashboardHandler) getUsageTrendCached(
 		NativeCompactionV2:    nativeCompactionV2,
 		BillingType:           billingType,
 		UpstreamModelMismatch: upstreamModelMismatch,
+		AnthropicStreamStatus: anthropicStreamStatus,
 		Platform:              platform,
 	})
 	entry, hit, err := dashboardTrendCache.GetOrLoad(key, func() (any, error) {
@@ -117,6 +120,7 @@ func (h *DashboardHandler) getUsageTrendCached(
 			UserID: userID, APIKeyID: apiKeyID, AccountID: accountID, GroupID: groupID,
 			Model: model, ModelFilterSource: usagestats.ModelSourceRequested, RequestType: requestType, Stream: stream, NativeCompactionV2: nativeCompactionV2, BillingType: billingType,
 			UpstreamModelMismatch: upstreamModelMismatch,
+			AnthropicStreamStatus: anthropicStreamStatus,
 			Platform:              platform,
 		})
 	})
@@ -137,7 +141,7 @@ func (h *DashboardHandler) getModelStatsCached(
 	nativeCompactionV2 *bool,
 	billingType *int8,
 	upstreamModelMismatch *bool,
-	platform, model string,
+	platform, model, anthropicStreamStatus string,
 ) ([]usagestats.ModelStat, bool, error) {
 	key := mustMarshalDashboardCacheKey(dashboardModelGroupCacheKey{
 		Model:                 model,
@@ -153,6 +157,7 @@ func (h *DashboardHandler) getModelStatsCached(
 		NativeCompactionV2:    nativeCompactionV2,
 		BillingType:           billingType,
 		UpstreamModelMismatch: upstreamModelMismatch,
+		AnthropicStreamStatus: anthropicStreamStatus,
 		Platform:              platform,
 	})
 	entry, hit, err := dashboardModelStatsCache.GetOrLoad(key, func() (any, error) {
@@ -162,6 +167,7 @@ func (h *DashboardHandler) getModelStatsCached(
 			UserID:            userID, APIKeyID: apiKeyID, AccountID: accountID, GroupID: groupID,
 			RequestType: requestType, Stream: stream, NativeCompactionV2: nativeCompactionV2, BillingType: billingType,
 			UpstreamModelMismatch: upstreamModelMismatch,
+			AnthropicStreamStatus: anthropicStreamStatus,
 			Platform:              platform,
 		}, modelSource)
 	})
@@ -181,7 +187,7 @@ func (h *DashboardHandler) getGroupStatsCached(
 	nativeCompactionV2 *bool,
 	billingType *int8,
 	upstreamModelMismatch *bool,
-	platform, model string,
+	platform, model, anthropicStreamStatus string,
 ) ([]usagestats.GroupStat, bool, error) {
 	key := mustMarshalDashboardCacheKey(dashboardModelGroupCacheKey{
 		Model:                 model,
@@ -196,6 +202,7 @@ func (h *DashboardHandler) getGroupStatsCached(
 		NativeCompactionV2:    nativeCompactionV2,
 		BillingType:           billingType,
 		UpstreamModelMismatch: upstreamModelMismatch,
+		AnthropicStreamStatus: anthropicStreamStatus,
 		Platform:              platform,
 	})
 	entry, hit, err := dashboardGroupStatsCache.GetOrLoad(key, func() (any, error) {
@@ -205,6 +212,7 @@ func (h *DashboardHandler) getGroupStatsCached(
 			UserID:            userID, APIKeyID: apiKeyID, AccountID: accountID, GroupID: groupID,
 			RequestType: requestType, Stream: stream, NativeCompactionV2: nativeCompactionV2, BillingType: billingType,
 			UpstreamModelMismatch: upstreamModelMismatch,
+			AnthropicStreamStatus: anthropicStreamStatus,
 			Platform:              platform,
 		})
 	})

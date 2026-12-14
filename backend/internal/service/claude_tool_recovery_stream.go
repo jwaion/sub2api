@@ -140,6 +140,12 @@ func stageClaudeRecovery(ctx context.Context, c *gin.Context, resp *http.Respons
 	}
 	var partial string
 	var frame anthropicSSEFrameAssembler
+	drain, _ := ctx.Value(anthropicDrainKey{}).(*anthropicDrain)
+	var disconnected <-chan struct{}
+	var held anthropicStreamMeter
+	if drain != nil {
+		disconnected = drain.disconnected
+	}
 	eligible := true
 	feed := func(line string) {
 		if !eligible {
@@ -151,16 +157,34 @@ func stageClaudeRecovery(ctx context.Context, c *gin.Context, resp *http.Respons
 			return
 		}
 		if ready {
+			if drain != nil {
+				held.observe(name, payload)
+			}
 			eligible = stage.envelope.observe(name, payload)
 		}
 	}
 	release := func() { stage.released = true; body.prefix = bytes.NewReader(stage.raw) }
+	// Ordinary streaming owns the same reader after release. Replay the
+	// already bounded prefix locally to preserve any partial SSE frame.
+	handoff := func(reason string) {
+		drain.begin(reason)
+		before := held.snapshot()
+		drain.held = &before
+		release()
+	}
 	for {
+		if drain != nil && c.Request.Context().Err() != nil {
+			handoff("client_context")
+			return stage, nil
+		}
 		if ctx.Err() != nil {
 			_ = body.Close()
 			return stage, ctx.Err()
 		}
 		select {
+		case <-disconnected:
+			handoff("client_context")
+			return stage, nil
 		case chunk, ok := <-body.events:
 			if !ok {
 				chunk.err = io.EOF
@@ -175,6 +199,11 @@ func stageClaudeRecovery(ctx context.Context, c *gin.Context, resp *http.Respons
 				idleTimer.Reset(idle)
 			}
 			stage.raw = append(stage.raw, chunk.data...)
+			if drain != nil && c.Request.Context().Err() != nil {
+				body.err = chunk.err
+				handoff("client_context")
+				return stage, nil
+			}
 			if len(stage.raw) > claudeRecoveryLimit {
 				body.err = chunk.err
 				release()
@@ -216,6 +245,10 @@ func stageClaudeRecovery(ctx context.Context, c *gin.Context, resp *http.Respons
 			release()
 			return stage, nil
 		case <-ticker.C:
+			if drain != nil && c.Request.Context().Err() != nil {
+				handoff("client_context")
+				return stage, nil
+			}
 			if ctx.Err() != nil {
 				_ = body.Close()
 				return stage, ctx.Err()
@@ -223,10 +256,16 @@ func stageClaudeRecovery(ctx context.Context, c *gin.Context, resp *http.Respons
 			c.Header("Content-Type", "text/event-stream")
 			c.Header("Cache-Control", "no-cache")
 			c.Header("X-Accel-Buffering", "no")
+			reason := "heartbeat_write_error"
 			if _, err = io.WriteString(c.Writer, ": claude-tool-recovery\n\n"); err == nil {
+				reason = "heartbeat_flush_error"
 				err = FlushGatewayResponse(c.Writer)
 			}
 			if err != nil {
+				if drain != nil {
+					handoff(reason)
+					return stage, nil
+				}
 				_ = body.Close()
 				return stage, err
 			}
@@ -257,10 +296,21 @@ func prepareClaudeToolRecoveryWithLimits(ctx context.Context, c *gin.Context, ac
 	if policy == nil || c == nil || c.Request == nil || c.Writer.Written() || resp.StatusCode != http.StatusOK {
 		return resp, nil, nil
 	}
-	// Retain both upstream and downstream cancellation even for a legacy detached
-	// passthrough request. Cancellation during a buffered turn is not replayable.
-	recoveryCtx, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(c.Request.Context(), cancel)
+	// In drain mode hand off a disconnected hold to the ordinary reader.
+	// Other modes keep the existing immediate cancellation contract.
+	drain, _ := ctx.Value(anthropicDrainKey{}).(*anthropicDrain)
+	parent := ctx
+	if drain != nil {
+		if ctx.Err() != nil || c.Request.Context().Err() != nil {
+			return resp, nil, nil
+		}
+		parent = context.WithValue(drain.upstream, anthropicDrainKey{}, drain)
+	}
+	recoveryCtx, cancel := context.WithCancel(parent)
+	stop := func() bool { return true }
+	if drain == nil {
+		stop = context.AfterFunc(c.Request.Context(), cancel)
+	}
 	// A released body must keep a live context until its consumer closes it.
 	retained := false
 	defer func() {
@@ -340,6 +390,9 @@ func prepareClaudeToolRecoveryWithLimits(ctx context.Context, c *gin.Context, ac
 		if attempt == 2 || resend == nil || claudeToolRecoveryResent(c) {
 			return fail(errClaudeRecoveryProtocol, false)
 		}
+		if drain != nil && (ctx.Err() != nil || c.Request.Context().Err() != nil) {
+			return resp, nil, nil
+		}
 		if recoveryCtx.Err() != nil {
 			return fail(recoveryCtx.Err(), true)
 		}
@@ -382,6 +435,17 @@ func (s *GatewayService) resendClaudeRecovery(request *http.Request, account *Ac
 			if err != nil || latest == nil || latest.Status != StatusActive || !latest.Schedulable || openAITurnRouteFingerprint(latest) != openAITurnRouteFingerprint(account) {
 				return nil, errClaudeRecoveryProtocol
 			}
+		}
+		if drain, _ := ctx.Value(anthropicDrainKey{}).(*anthropicDrain); drain != nil {
+			select {
+			case <-drain.disconnected:
+				return nil, context.Canceled
+			default:
+			}
+			if request.Context().Err() != nil {
+				return nil, context.Canceled
+			}
+			ctx = WithHTTPUpstreamRedirectsDisabled(ctx)
 		}
 		retry := request.Clone(ctx)
 		body, err := request.GetBody()
@@ -461,6 +525,13 @@ func resendClaudeRecoveryWithKeepalive(ctx context.Context, c *gin.Context, rese
 		case <-ctx.Done():
 			return nil, ctx.Err(), true
 		case <-ticker.C:
+			if d, _ := ctx.Value(anthropicDrainKey{}).(*anthropicDrain); d != nil {
+				select {
+				case <-d.disconnected:
+					continue
+				default:
+				}
+			}
 			c.Header("Content-Type", "text/event-stream")
 			c.Header("Cache-Control", "no-cache")
 			c.Header("X-Accel-Buffering", "no")

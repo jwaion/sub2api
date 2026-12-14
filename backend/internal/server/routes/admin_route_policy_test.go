@@ -260,6 +260,8 @@ func TestAdminRoutePolicyAuthenticationContract(t *testing.T) {
 				{"GET", "/api/v1/admin/accounts/1/cost-guard", false, false, true},
 				{"PUT", "/api/v1/admin/accounts/1/cost-guard", false, false, true},
 				{"GET", "/api/v1/admin/settings", false, false, true},
+				{"GET", "/api/v1/admin/settings/anthropic-disconnect-drain", false, false, true},
+				{"PUT", "/api/v1/admin/settings/anthropic-disconnect-drain", false, false, true},
 				{"GET", "/api/v1/admin/settings/admin-api-keys", false, false, false},
 				{"GET", "/api/v1/admin/accounts/data", true, false, true},
 				{"POST", "/api/v1/admin/system/restart", false, false, true},

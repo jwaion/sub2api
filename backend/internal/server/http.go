@@ -7,6 +7,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/serverless"
 	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -188,6 +189,14 @@ func ProvideHTTPServer(cfg *config.Config, router *gin.Engine, lifecycle *Lifecy
 		// 注意：不设置 WriteTimeout，因为流式响应可能持续十几分钟
 		// 不设置 ReadTimeout，因为大请求体可能需要较长时间读取
 	}
+
+	// The admin may enable draining after startup, even on a node whose
+	// deployment defaults are disabled. Always expose the process stop signal.
+	shutdown, stop := context.WithCancel(context.Background())
+	base := service.WithAnthropicDrainShutdown(context.Background(), shutdown)
+	server.BaseContext = func(net.Listener) context.Context { return base }
+	lifecycle.onDrain = append([]func(){stop}, lifecycle.onDrain...)
+	server.RegisterOnShutdown(stop)
 
 	globalMaxSize := cfg.Server.MaxRequestBodySize
 	if globalMaxSize <= 0 {

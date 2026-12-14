@@ -149,6 +149,17 @@ func (c *regionalConcurrencyCache) ReleaseAPIKeySlot(ctx context.Context, id int
 	}
 	return nil
 }
+func (c *regionalConcurrencyCache) RefreshDrainingSlot(ctx context.Context, kind string, id int64, request string) (bool, error) {
+	if c.runtimeFailed.Load() {
+		return false, errors.New("regional runtime unavailable")
+	}
+	r := slots.Resource{Kind: kind, ID: id}
+	if c.primary != nil {
+		return c.primary.Held(ctx, r, request)
+	}
+	return c.local.Held(ctx, r, request)
+}
+
 func (c *regionalConcurrencyCache) RefreshAPIKeySlot(ctx context.Context, id int64, request string) (bool, error) {
 	r := slots.Resource{Kind: "api_key", ID: id}
 	var held bool

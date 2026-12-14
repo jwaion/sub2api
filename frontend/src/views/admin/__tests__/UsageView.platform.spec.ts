@@ -69,6 +69,35 @@ describe('admin usage platform behavior with real filters', () => {
     vi.useRealTimers()
   })
 
+  it('filters stream evidence across admin lists, charts and export, and clears unsupported tabs', async () => {
+    render('zh')
+    await flushPromises()
+    const filter = wrapper.get('[data-testid="usage-stream-filter"]')
+    expect(filter.get('.select-trigger').text()).toBe('全部记录')
+    for (const [option, value] of [
+      ['待核对', 'needs_review'], ['全部下游断连', 'any_disconnect'], ['续读取得最终用量', 'recovered'],
+      ['仅有部分用量', 'partial'], ['断连续读超时', 'timeout'], ['上游流中断', 'interrupted'], ['断连前已有最终用量', 'disconnected'],
+    ]) {
+      await choose(filter, option)
+      for (const endpoint of [api.list, api.stats, api.models, api.snapshot]) {
+        expect(endpoint.mock.lastCall?.[0].anthropic_stream_status).toBe(value)
+      }
+      expect(api.list.mock.lastCall?.[0].exact_total).toBe(true)
+      expect(wrapper.get('.btn-danger').attributes('disabled')).toBeDefined()
+    }
+    await wrapper.get('#usage-request-id').setValue(' client:fixture ')
+    await flushPromises()
+    expect(api.list.mock.lastCall?.[0].request_id).toBe('client:fixture')
+    await (wrapper.vm as any).exportToExcel()
+    expect(api.export.mock.lastCall?.[0]).toMatchObject({ request_id: 'client:fixture', anthropic_stream_status: 'disconnected' })
+    const tabs = wrapper.findAll('[data-testid="usage-detail-tab"]')
+    await tabs[2].trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="usage-stream-filter"]').exists()).toBe(false)
+    expect(api.list.mock.lastCall?.[0].request_id).toBeUndefined()
+    expect(api.stats.mock.lastCall?.[0].anthropic_stream_status).toBeUndefined()
+  })
+
   it.each(['en', 'zh'])('offers every supported platform, default all, and localized labels (%s)', async locale => {
     render(locale)
     await flushPromises()

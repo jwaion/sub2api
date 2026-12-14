@@ -295,9 +295,23 @@ const formatDuration = (ms: number) => ms >= 1000 ? `${(ms / 1000).toFixed(2)}s`
   grid-template-columns: repeat(4, minmax(0, 1fr));
   border-bottom: 1px solid var(--signal-line, var(--dashboard-line));
 }
-.signal-stat-strip { border: 1px solid var(--signal-line, var(--dashboard-line)); border-radius: 10px; overflow: hidden; background: var(--signal-surface, var(--dashboard-surface)); border-top: 1px solid var(--signal-line, var(--dashboard-line)); box-shadow: 0 1px 2px rgb(0 0 0 / .03); }
+.signal-stat-strip {
+  border: 1px solid var(--signal-line, var(--dashboard-line));
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--signal-surface, var(--dashboard-surface));
+  box-shadow: 0 1px 2px rgb(15 23 42 / .04);
+}
+.signal-telemetry {
+  margin-top: 12px;
+  border: 1px solid var(--signal-line, var(--dashboard-line));
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--dashboard-subtle, #f8f9fb);
+}
 .signal-stat-strip--simple { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.signal-metric, .signal-reading { min-width: 0; padding: 20px; }
+.signal-metric, .signal-reading { min-width: 0; padding: 18px 20px; transition: background-color 0.15s ease; }
+.signal-metric:hover { background: var(--dashboard-subtle, #f8f9fb); }
 .signal-metric + .signal-metric, .signal-reading + .signal-reading { border-left: 1px solid var(--signal-line, var(--dashboard-line)); }
 .signal-label { display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 500; color: var(--signal-muted, var(--dashboard-muted)); }
 .signal-value { margin: 10px 0 5px; font-size: 28px; line-height: 1.25; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }

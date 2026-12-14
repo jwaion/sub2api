@@ -1301,12 +1301,32 @@ var refreshAPIKeySlotScript = redis.NewScript(`
 	end
 	redis.call('ZADD', KEYS[1], 'XX', now, ARGV[2])
 	redis.call('EXPIRE', KEYS[1], ttl)
+	if ARGV[3] == 'return_time' then return now end
 	return 1
 `)
 
 func (c *concurrencyCache) RefreshAPIKeySlot(ctx context.Context, apiKeyID int64, requestID string) (bool, error) {
 	n, err := refreshAPIKeySlotScript.Run(ctx, c.rdb, []string{apiKeySlotKey(apiKeyID)}, c.effectiveAPIKeySlotTTLSeconds(), requestID).Int()
 	return n == 1, err
+}
+
+// RefreshDrainingSlot extends only a live, existing slot. Reusing the
+// API-key Lua script keeps the TTL check and XX update atomic.
+func (c *concurrencyCache) RefreshDrainingSlot(ctx context.Context, kind string, id int64, requestID string) (bool, error) {
+	var key, index string
+	switch kind {
+	case "account":
+		key, index = accountSlotKey(id), accountActiveIndexKey
+	case "user":
+		key, index = userSlotKey(id), userActiveIndexKey
+	default:
+		return false, errors.New("unknown draining slot kind")
+	}
+	now, err := refreshAPIKeySlotScript.Run(ctx, c.rdb, []string{key}, c.slotTTLSeconds, requestID, "return_time").Int64()
+	if err == nil && now > 0 {
+		c.touchActiveIndexAt(ctx, index, id, now+int64(c.slotTTLSeconds))
+	}
+	return now > 0, err
 }
 
 func (c *concurrencyCache) AcquireOpenAIWSIngressLease(ctx context.Context, apiKeyID int64, maxConnections int, leaseID string) (bool, error) {

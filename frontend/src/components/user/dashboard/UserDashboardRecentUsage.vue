@@ -59,7 +59,7 @@ const formatCost = (c: number) => c.toFixed(4)
 </script>
 
 <style scoped>
-.signal-recent { min-width: 0; padding: 18px; border: 1px solid var(--signal-line, var(--dashboard-line)); border-radius: 10px; background: var(--signal-surface, var(--dashboard-surface)); }
+.signal-recent { min-width: 0; padding: 18px; border: 1px solid var(--signal-line, var(--dashboard-line)); border-radius: 12px; background: var(--signal-surface, var(--dashboard-surface)); }
 .signal-recent-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .signal-recent-heading h2 { font-size: 14px; font-weight: 600; }
 .signal-recent-heading > span { font-size: 12px; color: var(--signal-muted, var(--dashboard-muted)); }

@@ -252,7 +252,7 @@ func (s *GeminiMessagesCompatService) ForwardListModelsWithQuery(ctx context.Con
 		if err != nil {
 			return nil, err
 		}
-		return s.forwardGeminiModelsGET(ctx, account, "/v1beta/models", queryValues)
+		return s.forwardGeminiModelsGET(ctx, account, geminiAIStudioModelsPath, queryValues)
 	}
 	if account.IsVertexAPIKey() {
 		return geminiModelsJSONResult(http.StatusOK, gemini.FallbackModelsList())
@@ -286,7 +286,11 @@ func (s *GeminiMessagesCompatService) ForwardGetModel(ctx context.Context, accou
 		return nil, errors.New("account is nil")
 	}
 	if !account.IsVertexServiceAccount() {
-		return s.forwardGeminiModelsGET(ctx, account, "/v1beta/models/"+model, nil)
+		modelPath, err := geminiAIStudioModelPath(model)
+		if err != nil {
+			return nil, err
+		}
+		return s.forwardGeminiModelsGET(ctx, account, modelPath, nil)
 	}
 	if account.IsVertexAPIKey() {
 		return geminiModelsJSONResult(http.StatusOK, gemini.FallbackModel(model))
@@ -316,20 +320,15 @@ func (s *GeminiMessagesCompatService) ForwardGetModel(ctx context.Context, accou
 }
 
 // forwardGeminiModelsGET 向 AI Studio 兼容上游转发模型接口的 GET 请求。
-// path 会被直接拼到上游 base URL 后面，因此按路径护栏逐片段校验，见 upstream_path_guard.go。
+// modelsPath 为模型目录常量或 geminiAIStudioModelPath 生成的路径。
 // query 仅接受白名单过滤后的查询参数，通过结构化 URL 合并写入，避免直接拼接原始查询串。
-func (s *GeminiMessagesCompatService) forwardGeminiModelsGET(ctx context.Context, account *Account, path string, query url.Values) (*UpstreamHTTPResult, error) {
-	sanitizedPath, ok := sanitizedUpstreamPathSuffix(path)
-	if !ok || sanitizedPath == "" {
-		return nil, errors.New("invalid path")
-	}
-
+func (s *GeminiMessagesCompatService) forwardGeminiModelsGET(ctx context.Context, account *Account, modelsPath string, query url.Values) (*UpstreamHTTPResult, error) {
 	baseURL := account.GetGeminiBaseURL(geminicli.AIStudioBaseURL)
 	normalizedBaseURL, err := s.validateUpstreamBaseURL(baseURL)
 	if err != nil {
 		return nil, err
 	}
-	fullURL, err := buildGeminiModelsEndpointURL(normalizedBaseURL, sanitizedPath, query)
+	fullURL, err := buildGeminiModelsEndpointURL(normalizedBaseURL, modelsPath, query)
 	if err != nil {
 		return nil, err
 	}
@@ -362,14 +361,18 @@ func (s *GeminiMessagesCompatService) forwardGeminiModelsGET(ctx context.Context
 	return s.doGeminiModelsGET(req, account)
 }
 
-func buildGeminiModelsEndpointURL(normalizedBaseURL, sanitizedPath string, query url.Values) (string, error) {
+func buildGeminiModelsEndpointURL(normalizedBaseURL, modelsPath string, query url.Values) (string, error) {
 	u, err := url.Parse(normalizedBaseURL)
 	if err != nil {
 		return "", fmt.Errorf("invalid base_url: %w", err)
 	}
+	modelPath, err := url.PathUnescape(modelsPath)
+	if err != nil {
+		return "", fmt.Errorf("invalid models path: %w", err)
+	}
 	u.Fragment = ""
 	u.ForceQuery = false
-	u.Path = strings.TrimRight(u.Path, "/") + sanitizedPath
+	u.Path = strings.TrimRight(u.Path, "/") + modelPath
 	u.RawPath = ""
 	if len(query) > 0 {
 		q := u.Query()

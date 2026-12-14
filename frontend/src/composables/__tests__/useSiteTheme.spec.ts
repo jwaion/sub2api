@@ -53,8 +53,11 @@ describe('useSiteTheme', () => {
     document.getElementById(SITE_THEME_STYLE_ID)?.remove()
   })
 
-  it('defaults to teal and supplies surfaces, controls and chart colors in both modes', () => {
-    expect(DEFAULT_SITE_THEME.theme_primary).toBe('teal')
+  it('defaults to black monochrome and supplies surfaces, controls and chart colors in both modes', () => {
+    expect(DEFAULT_SITE_THEME.theme_primary).toBe('black')
+    expect(DEFAULT_SITE_THEME.theme_neutral).toBe('zinc')
+    expect(buildSiteThemeCss(DEFAULT_SITE_THEME)).toContain('--ui-btn-bg:#111113;')
+    expect(buildSiteThemeCss(DEFAULT_SITE_THEME)).toContain('--ui-btn-bg:#ffffff;')
     for (const preset of THEME_PRESETS) {
       const out = buildSiteThemeCss(presetTheme(preset.id, { ...DEFAULT_SITE_THEME }))
       const primary = preset.primary === 'black' ? preset.neutral : preset.primary

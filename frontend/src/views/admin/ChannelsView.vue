@@ -58,15 +58,19 @@
       </template>
 
       <template #table>
-        <div v-if="selectedChannelIds.length" data-testid="channel-bulk-actions" class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-primary-50 p-3 dark:bg-primary-900/20">
+        <div
+          v-if="selectedChannelIds.length"
+          data-testid="channel-bulk-actions"
+          class="fixed bottom-5 left-1/2 z-40 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-700 bg-slate-900 px-4 py-2.5 text-slate-100 shadow-xl"
+        >
           <div class="flex flex-wrap items-center gap-3 text-sm">
-            <span>{{ t('admin.channels.pricingTransfer.selectedCount', { count: selectedChannelIds.length }) }}</span>
-            <button class="text-primary-600 hover:underline" @click="selectCurrentPage">{{ t('admin.channels.pricingTransfer.selectPage') }}</button>
-            <button class="text-gray-500 hover:underline" @click="selectedChannelKeys = []">{{ t('admin.channels.pricingTransfer.clearSelection') }}</button>
+            <span class="tnum font-medium">{{ t('admin.channels.pricingTransfer.selectedCount', { count: selectedChannelIds.length }) }}</span>
+            <button class="text-xs font-medium text-primary-400 hover:underline" @click="selectCurrentPage">{{ t('admin.channels.pricingTransfer.selectPage') }}</button>
+            <button class="text-xs text-slate-400 hover:text-white hover:underline" @click="selectedChannelKeys = []">{{ t('admin.channels.pricingTransfer.clearSelection') }}</button>
           </div>
           <div class="flex flex-wrap items-center gap-2">
-            <button data-testid="bulk-edit-channel-pricing" class="btn btn-secondary btn-sm" :disabled="listActionBusy" @click="openBulkEdit">{{ t('admin.channels.pricingTransfer.bulkEdit') }}</button>
-            <label class="btn btn-secondary btn-sm cursor-pointer">
+            <button data-testid="bulk-edit-channel-pricing" class="btn btn-primary btn-sm" :disabled="listActionBusy" @click="openBulkEdit">{{ t('admin.channels.pricingTransfer.bulkEdit') }}</button>
+            <label class="btn btn-sm cursor-pointer border border-white/15 bg-white/10 text-white hover:bg-white/20">
               {{ t('admin.channels.pricingTransfer.importSelected') }}
               <input data-testid="selected-pricing-import" type="file" accept=".json,application/json" class="sr-only" :aria-label="t('admin.channels.pricingTransfer.importSelected')" :disabled="readingPricing || listActionBusy" @change="importListPricing($event, true)" />
             </label>

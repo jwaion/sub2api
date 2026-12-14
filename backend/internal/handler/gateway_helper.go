@@ -207,7 +207,13 @@ func wrapReleaseOnDone(ctx context.Context, releaseFunc func()) func() {
 	releaseOnce := func() {
 		once.Do(releaseFunc)
 	}
-	stop := context.AfterFunc(ctx, releaseOnce)
+	stop := context.AfterFunc(ctx, func() {
+		// Only an opted-in ordinary stream transfers cancellation ownership
+		// to Forward. Other Messages paths still release on client cancellation.
+		if !service.AnthropicDrainOwnsSlots(ctx) {
+			releaseOnce()
+		}
+	})
 
 	return func() {
 		_ = stop()

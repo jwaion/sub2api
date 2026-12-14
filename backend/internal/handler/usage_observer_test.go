@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/usagestats"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -114,7 +115,11 @@ func TestObserverProcurementSnapshotFollowsExistingAccountCostScope(t *testing.T
 			// The observer response below must expose the decoded snapshot on the candidate.
 			require.NoError(t, json.Unmarshal([]byte(`{"ProcurementCostSnapshot":{
 				"version":1,"account_type":"gateway","provider":"new_api","target_platform":"openai",
-				"basis":"total_cost","cost_multiplier":0.7}}`), &row))
+				"basis":"total_cost","cost_multiplier":0.7,
+				"anthropic_stream":{"status":"partial","upstream_request_id":"private-stream-id"}}}`), &row))
+			admin, err := json.Marshal(dto.UsageLogFromServiceAdmin(&row))
+			require.NoError(t, err)
+			require.Contains(t, string(admin), "private-stream-id")
 			r := &observerUsageRepo{record: &row, userUsageRepoCapture: userUsageRepoCapture{
 				listRows: []service.UsageLog{row}, stats: &usagestats.UsageStats{TotalAccountCost: &accountCost}}}
 			router := observerUsageRouter(r, role)
@@ -122,6 +127,8 @@ func TestObserverProcurementSnapshotFollowsExistingAccountCostScope(t *testing.T
 				w := usageGET(router, path)
 				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 				require.NotContains(t, w.Body.String(), "synthetic-must-not-leak")
+				require.NotContains(t, w.Body.String(), "anthropic_stream")
+				require.NotContains(t, w.Body.String(), "private-stream-id")
 				if role == service.RoleObserver {
 					require.Contains(t, w.Body.String(), `"account_rate_multiplier":2`)
 					require.Contains(t, w.Body.String(), `"procurement_cost_snapshot"`)

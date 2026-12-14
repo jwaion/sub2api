@@ -30,6 +30,8 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
   getOpenAIResponseHeaderTimeoutSettings.mockReset().mockResolvedValue({ enabled: false, seconds: 20 });
   updateOpenAIResponseHeaderTimeoutSettings.mockReset().mockImplementation(async (payload) => payload);
+  getAnthropicDisconnectDrainSettings.mockReset().mockResolvedValue({ enabled: false, timeout_seconds: 180, account_ids: [], overridden: false });
+  updateAnthropicDisconnectDrainSettings.mockReset().mockImplementation(async (payload) => ({ ...payload, overridden: true }));
   getAccountPerformanceSettings.mockReset().mockResolvedValue({ window_minutes: 60 });
 });
 
@@ -48,6 +50,8 @@ const {
   getStreamTimeoutSettings,
   getOpenAIResponseHeaderTimeoutSettings,
   updateOpenAIResponseHeaderTimeoutSettings,
+  getAnthropicDisconnectDrainSettings,
+  updateAnthropicDisconnectDrainSettings,
   getAccountPerformanceSettings,
   updateAccountPerformanceSettings,
   getRectifierSettings,
@@ -87,6 +91,8 @@ const {
   getStreamTimeoutSettings: vi.fn(),
   getOpenAIResponseHeaderTimeoutSettings: vi.fn(),
   updateOpenAIResponseHeaderTimeoutSettings: vi.fn(),
+  getAnthropicDisconnectDrainSettings: vi.fn(),
+  updateAnthropicDisconnectDrainSettings: vi.fn(),
   getAccountPerformanceSettings: vi.fn(),
   updateAccountPerformanceSettings: vi.fn().mockImplementation(async (payload) => payload),
   getRectifierSettings: vi.fn(),
@@ -133,6 +139,8 @@ vi.mock("@/api", () => ({
       getStreamTimeoutSettings,
       getOpenAIResponseHeaderTimeoutSettings,
       updateOpenAIResponseHeaderTimeoutSettings,
+      getAnthropicDisconnectDrainSettings,
+      updateAnthropicDisconnectDrainSettings,
       getAccountPerformanceSettings,
       updateAccountPerformanceSettings,
       getRectifierSettings,
@@ -1710,6 +1718,25 @@ describe("admin SettingsView payment visible method controls", () => {
     expect(updateSettings).toHaveBeenCalledWith(
       expect.objectContaining({ compact_home_enabled: true }),
     );
+  });
+
+  it("opens the Claude drain card by deep link and saves only the three gateway fields", async () => {
+    settingsRoute.hash = '#settings-section-anthropic-disconnect-drain';
+    const wrapper = mountView();
+    await flushPromises();
+    expect(wrapper.get('#settings-tab-gateway').attributes('aria-selected')).toBe('true');
+    expect(wrapper.get('#settings-section-anthropic-disconnect-drain').isVisible()).toBe(true);
+    expect(getAnthropicDisconnectDrainSettings).toHaveBeenCalledTimes(1);
+    await wrapper.get('#claude-drain-enabled').setValue(true);
+    await wrapper.get('#claude-drain-seconds').setValue('600');
+    await wrapper.get('[name="claude-drain-scope"][value="selected"]').setValue(true);
+    await wrapper.get('#claude-drain-accounts').setValue('11，22, 11');
+    await wrapper.get('[data-testid="claude-drain-save"]').trigger('click');
+    await flushPromises();
+    expect(updateAnthropicDisconnectDrainSettings).toHaveBeenCalledWith({ enabled: true, timeout_seconds: 600, account_ids: [11, 22] });
+    expect(updateSettings).not.toHaveBeenCalled();
+    expect(updateOpenAIResponseHeaderTimeoutSettings).not.toHaveBeenCalled();
+    expect(showSuccess).toHaveBeenCalledWith('admin.settings.anthropicDisconnectDrain.saved');
   });
 
   it("starts with the OpenAI header timeout disabled and retains seconds for manual enabling", async () => {

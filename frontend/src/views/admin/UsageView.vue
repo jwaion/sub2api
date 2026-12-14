@@ -44,7 +44,7 @@
             :start-date="startDate"
             :end-date="endDate"
             :filters="breakdownFilters"
-            :enable-breakdown="!props.observerMode && !filters.platform"
+            :enable-breakdown="!props.observerMode && !filters.platform && !filters.anthropic_stream_status"
           />
           <GroupDistributionChart
             v-model:metric="groupDistributionMetric"
@@ -54,7 +54,7 @@
             :start-date="startDate"
             :end-date="endDate"
             :filters="breakdownFilters"
-            :enable-breakdown="!props.observerMode && !filters.platform"
+            :enable-breakdown="!props.observerMode && !filters.platform && !filters.anthropic_stream_status"
           />
         </div>
         <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -71,7 +71,7 @@
             :start-date="startDate"
             :end-date="endDate"
             :filters="breakdownFilters"
-            :enable-breakdown="!props.observerMode && !filters.platform"
+            :enable-breakdown="!props.observerMode && !filters.platform && !filters.anthropic_stream_status"
           />
           <TokenUsageTrend
             :trend-data="trendData"
@@ -479,7 +479,7 @@ const loadLogs = async () => {
   abortController?.abort(); const c = new AbortController(); abortController = c; loading.value = true
   try {
     const res = await (props.observerMode ? observerUsageAPI.list : adminAPI.usage.list)(
-      buildUsageListParams(pagination.page, pagination.page_size, !props.observerMode && !!filters.value.platform),
+      buildUsageListParams(pagination.page, pagination.page_size, !props.observerMode && !!(filters.value.platform || filters.value.anthropic_stream_status || filters.value.request_id)),
       { signal: c.signal }
     )
     if(!c.signal.aborted) { usageLogs.value = res.items; pagination.total = res.total }
@@ -546,6 +546,7 @@ const loadModelStats = async (source: ModelDistributionSource, force = false) =>
       account_id: filters.value.account_id,
       group_id: filters.value.group_id,
       platform: filters.value.platform,
+      anthropic_stream_status: filters.value.anthropic_stream_status,
       request_type: requestType,
       stream: legacyStream === null ? undefined : legacyStream,
       native_compaction_v2: filters.value.native_compaction_v2,
@@ -602,6 +603,7 @@ const loadChartData = async () => {
       account_id: filters.value.account_id,
       group_id: filters.value.group_id,
       platform: filters.value.platform,
+      anthropic_stream_status: filters.value.anthropic_stream_status,
       request_type: requestType,
       stream: legacyStream === null ? undefined : legacyStream,
       native_compaction_v2: filters.value.native_compaction_v2,
@@ -675,6 +677,10 @@ const openCleanupDialog = () => {
     appStore.showWarning(t('admin.usage.platformCleanupUnavailable'))
     return
   }
+  if (filters.value.anthropic_stream_status || filters.value.request_id) {
+    appStore.showWarning(t('admin.usage.streamAudit.cleanupUnavailable'))
+    return
+  }
   if (!cleanupUsesCalendarDates.value) {
     appStore.showWarning(t('admin.usage.cleanup.calendarRangeRequired'))
     return
@@ -689,6 +695,20 @@ const getRequestTypeLabel = (log: AdminUsageLog): string => {
   if (requestType === 'stream') return t('usage.stream')
   if (requestType === 'sync') return t('usage.sync')
   return t('usage.unknown')
+}
+
+const streamExportValues = (log: AdminUsageLog) => {
+  const audit = log.procurement_cost_snapshot?.anthropic_stream
+  if (!audit) return ['', '', '', '', '', '', '']
+  return [
+    t(`admin.usage.streamAudit.${audit.status}`),
+    t(audit.needs_review ? 'common.yes' : 'common.no'),
+    audit.before_disconnect?.output_known ? audit.before_disconnect.usage.output_tokens : '',
+    audit.observed.output_known ? audit.observed.usage.output_tokens : '',
+    t(audit.observed.final ? 'common.yes' : 'common.no'),
+    audit.drain_ms,
+    audit.upstream_request_id ?? '',
+  ]
 }
 
 const exportToExcel = async () => {
@@ -711,7 +731,12 @@ const exportToExcel = async () => {
       t('admin.usage.cacheReadCost'), t('admin.usage.cacheCreationCost'),
       t('usage.rate'), t('usage.accountMultiplier'), t('usage.original'), t('usage.userBilled'), t('usage.accountBilled'),
       t('usage.firstToken'), t('usage.duration'),
-      t('admin.usage.requestId'), t('admin.usage.upstreamRequestId'), t('usage.userAgent'), t('admin.usage.ipAddress')
+      t('admin.usage.requestId'), t('admin.usage.upstreamRequestId'), t('usage.userAgent'), t('admin.usage.ipAddress'),
+      ...(props.observerMode ? [] : [
+        t('admin.usage.streamAudit.title'), t('admin.usage.streamAudit.needs_review'),
+        t('admin.usage.streamAudit.outputBefore'), t('admin.usage.streamAudit.outputObserved'),
+        t('admin.usage.streamAudit.finalReceived'), t('admin.usage.streamAudit.duration'), t('admin.usage.streamAudit.traceId'),
+      ])
     ]
     const ws = XLSX.utils.aoa_to_sheet([headers])
     while (true) {
@@ -732,7 +757,8 @@ const exportToExcel = async () => {
         log.rate_multiplier?.toPrecision(4) || '1.00', (log.account_rate_multiplier ?? 1).toPrecision(4),
         log.total_cost?.toFixed(6) || '0.000000', log.actual_cost?.toFixed(6) || '0.000000',
         ((log.account_stats_cost ?? log.total_cost) * (log.account_rate_multiplier ?? 1)).toFixed(6), log.first_token_ms ?? '', log.duration_ms,
-        log.request_id || '', log.upstream_request_id || '', log.user_agent || '', log.ip_address || ''
+        log.request_id || '', log.upstream_request_id || '', log.user_agent || '', log.ip_address || '',
+        ...(props.observerMode ? [] : streamExportValues(log))
       ])
       if (rows.length) {
         XLSX.utils.sheet_add_aoa(ws, rows, { origin: -1 })
@@ -925,8 +951,14 @@ const switchTab = (tab: DetailTab) => {
   const previousTab = activeTab.value
   const clearPlatform = tab !== 'usage' && tab !== 'errors' && !!filters.value.platform
   if (clearPlatform) filters.value.platform = undefined
+  const clearAudit = tab !== 'usage' && !!(filters.value.anthropic_stream_status || filters.value.request_id)
+  if (clearAudit) {
+    filters.value.anthropic_stream_status = undefined
+    filters.value.request_id = undefined
+    pagination.page = 1
+  }
   activeTab.value = tab
-  if (clearPlatform) applyFilters()
+  if (clearPlatform || (clearAudit && tab === 'ranking')) applyFilters()
   if (tab === 'errors') loadAdminErrors()
   if (previousTab === 'errors' && tab !== 'errors' && !clearPlatform) {
     invalidateModelStatsCache()

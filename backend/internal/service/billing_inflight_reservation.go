@@ -171,7 +171,7 @@ func (r *InflightReservation) stopRenewal() {
 	<-r.renewDone
 }
 
-func (r *InflightReservation) startRenewal(renewer InflightBalanceReservationRenewer) {
+func (r *InflightReservation) startRenewal(renewer InflightBalanceReservationRenewer, slots *anthropicDrainSlots) {
 	interval := r.ttl / 3
 	if interval < 10*time.Millisecond {
 		interval = 10 * time.Millisecond
@@ -190,6 +190,12 @@ func (r *InflightReservation) startRenewal(renewer InflightBalanceReservationRen
 				ctx, cancel := context.WithTimeout(context.Background(), inflightReservationRenewTimeout)
 				alive, err := renewer.RenewInflightBalance(ctx, r.userID, r.requestID, r.ttl)
 				cancel()
+				if slots != nil && (err != nil || !alive) {
+					slots.reservationLost.Store(true)
+					if owner := slots.owner.Load(); owner != nil {
+						owner.stop(ErrAnthropicDrainLeaseLost)
+					}
+				}
 				if err != nil {
 					logger.LegacyPrintf("service.billing_cache", "Warning: inflight reservation renew failed for user %d: %v", r.userID, err)
 					continue
@@ -360,7 +366,7 @@ func (s *BillingCacheService) reserveInflight(ctx context.Context, user *User, g
 	r := &InflightReservation{cache: rc, userID: user.ID, requestID: requestID, amount: estimate, ttl: ttl}
 	r.refs.Store(1)
 	if renewer, ok := s.cache.(InflightBalanceReservationRenewer); renew && ok && renewer != nil {
-		r.startRenewal(renewer)
+		r.startRenewal(renewer, anthropicSlots(ctx))
 	}
 	return r, nil
 }

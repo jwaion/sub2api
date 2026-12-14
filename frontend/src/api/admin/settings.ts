@@ -1579,6 +1579,27 @@ export async function updateStreamTimeoutSettings(
   return data;
 }
 
+export interface AnthropicDisconnectDrainSettings {
+  enabled: boolean;
+  timeout_seconds: number;
+  account_ids: number[];
+  overridden: boolean;
+}
+
+const anthropicDisconnectDrainPath = "/admin/settings/anthropic-disconnect-drain";
+
+export async function getAnthropicDisconnectDrainSettings(): Promise<AnthropicDisconnectDrainSettings> {
+  const { data } = await apiClient.get<AnthropicDisconnectDrainSettings>(anthropicDisconnectDrainPath);
+  return data;
+}
+
+export async function updateAnthropicDisconnectDrainSettings(
+  settings: Omit<AnthropicDisconnectDrainSettings, "overridden"> | { reset: true },
+): Promise<AnthropicDisconnectDrainSettings> {
+  const { data } = await apiClient.put<AnthropicDisconnectDrainSettings>(anthropicDisconnectDrainPath, settings);
+  return data;
+}
+
 // ==================== OpenAI Response Header Timeout ====================
 
 export interface OpenAIResponseHeaderTimeoutSettings {
@@ -1818,6 +1839,8 @@ export const settingsAPI = {
   updatePanelRateLimitSettings,
   getStreamTimeoutSettings,
   updateStreamTimeoutSettings,
+  getAnthropicDisconnectDrainSettings,
+  updateAnthropicDisconnectDrainSettings,
   getOpenAIResponseHeaderTimeoutSettings,
   updateOpenAIResponseHeaderTimeoutSettings,
   getAccountPerformanceSettings,

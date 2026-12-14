@@ -2225,7 +2225,34 @@ export interface UsageLogAccountSummary {
   name: string
 }
 
+export type AnthropicStreamStatus = 'recovered' | 'partial' | 'timeout' | 'interrupted' | 'disconnected'
+export type AnthropicStreamFilter = AnthropicStreamStatus | 'needs_review' | 'any_disconnect'
+
+export interface AnthropicStreamObservation {
+  input_known: boolean
+  output_known: boolean
+  final: boolean
+  usage: {
+    input_tokens: number
+    output_tokens: number
+    cache_read_input_tokens: number
+    cache_creation_input_tokens: number
+  }
+}
+
+export interface AnthropicStreamAudit {
+  status: AnthropicStreamStatus
+  needs_review: boolean
+  disconnect_reason?: string
+  end_reason: string
+  drain_ms: number
+  observed: AnthropicStreamObservation
+  before_disconnect?: AnthropicStreamObservation
+  upstream_request_id?: string
+}
+
 export interface AdminUsageLog extends UsageLog {
+  procurement_cost_snapshot?: { anthropic_stream?: AnthropicStreamAudit } | null
   upstream_model?: string | null
   upstream_reasoning_effort?: string | null
   upstream_response_model?: string | null

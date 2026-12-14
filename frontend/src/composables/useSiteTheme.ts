@@ -30,8 +30,8 @@ export interface SiteThemeSettings {
 }
 
 export const DEFAULT_SITE_THEME: Readonly<SiteThemeSettings> = Object.freeze({
-  theme_primary: 'teal',
-  theme_neutral: 'slate',
+  theme_primary: 'black',
+  theme_neutral: 'zinc',
   theme_radius: 0.375,
   theme_font: 'system',
   theme_default_mode: 'system'
@@ -93,9 +93,16 @@ export function buildSiteThemeCss(input: unknown): string {
   }
   const rules = [false, true].map(dark => {
     const accent = paletteHex(primary, dark ? 400 : 700)
+    const isMonochrome = theme.theme_primary === 'black'
+    const btnBg = isMonochrome ? (dark ? '#ffffff' : '#111113') : paletteHex(primary, dark ? 500 : 600)
+    const btnHover = isMonochrome ? (dark ? '#e4e4e7' : '#27272a') : paletteHex(primary, dark ? 400 : 700)
+    const btnText = isMonochrome && dark ? '#09090b' : '#ffffff'
     return rule(dark ? 'html:root.dark' : 'html:root:not(.dark)', {
       ...common,
       '--ui-primary': accent,
+      '--ui-btn-bg': btnBg,
+      '--ui-btn-hover': btnHover,
+      '--ui-btn-text': btnText,
       '--signal-text': paletteHex(neutral, dark ? 100 : 900),
       '--signal-muted': paletteHex(neutral, dark ? 400 : 600),
       '--signal-line': paletteHex(neutral, dark ? 700 : 200),

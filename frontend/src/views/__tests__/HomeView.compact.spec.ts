@@ -109,6 +109,11 @@ describe('HomeView compact mode', () => {
 
     expect(wrapper.find('[data-testid="compact-home"]').exists()).toBe(false)
     expect(wrapper.find('.terminal-container').exists()).toBe(true)
+    expect(wrapper.text()).toContain('home.editorial.quickstartTitle')
+    expect(wrapper.text()).toContain('home.editorial.pricingTitle')
+    expect(
+      wrapper.findAllComponents(RouterLinkStub).some((link) => link.props('to') === '/connect')
+    ).toBe(true)
   })
 
   it('links unauthenticated visitors to login', () => {

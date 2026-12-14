@@ -1,20 +1,22 @@
-/* Local fallbacks preserve existing light/dark appearance until site theme tokens are present. */
+/* Local fallbacks aligned with Monochrome Developer Infrastructure palette until site theme tokens are present. */
 .signal-stats, .signal-charts, .signal-recent, .signal-actions {
-  --dashboard-line: #dce2df;
-  --dashboard-surface: #fff;
-  --dashboard-muted: #65716a;
-  --dashboard-text: #202423;
-  --dashboard-accent: #087f68;
-  --dashboard-amber: #99640c;
-  --dashboard-danger: #c12e2e;
+  --dashboard-line: #eaeaea;
+  --dashboard-surface: #ffffff;
+  --dashboard-subtle: #f5f5f6;
+  --dashboard-muted: #71717a;
+  --dashboard-text: #09090b;
+  --dashboard-accent: #18181b;
+  --dashboard-amber: #d97706;
+  --dashboard-danger: #dc2626;
   color: var(--signal-text, var(--dashboard-text));
 }
 .dark .signal-stats, .dark .signal-charts, .dark .signal-recent, .dark .signal-actions {
-  --dashboard-line: #374151;
-  --dashboard-surface: #1f2937;
-  --dashboard-muted: #aab6b0;
-  --dashboard-text: #f3f4f6;
-  --dashboard-accent: #50c7a8;
-  --dashboard-amber: #e9b65c;
-  --dashboard-danger: #f08080;
+  --dashboard-line: #232329;
+  --dashboard-surface: #0f0f12;
+  --dashboard-subtle: #16161a;
+  --dashboard-muted: #a1a1aa;
+  --dashboard-text: #fafafa;
+  --dashboard-accent: #e4e4e7;
+  --dashboard-amber: #fbbf24;
+  --dashboard-danger: #f87171;
 }

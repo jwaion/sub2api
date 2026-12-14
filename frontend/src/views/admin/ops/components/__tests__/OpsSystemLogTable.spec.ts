@@ -133,6 +133,30 @@ describe('OpsSystemLogTable host support', () => {
     expect(mockCleanupSystemLogs).toHaveBeenCalledWith(expect.objectContaining({ host: 'api-node-2' }))
   })
 
+  it('shows the billing and observed counters without displaying unknown values or raw payloads', async () => {
+    mockListSystemLogs.mockResolvedValueOnce({
+      items: [{
+        id: 2, created_at: '2026-12-13T01:00:00Z', level: 'info',
+        component: 'gateway.billing.audit', message: 'gateway.disconnect_billing_completed',
+        extra: {
+          needs_review: true, timed_out: false, drain_ms: 6000,
+          before_disconnect: { output_known: true, usage: { output_tokens: 1 } },
+          observed_usage: { input_known: false, output_known: true, usage: { input_tokens: 0, output_tokens: 16493 } },
+          billable_usage: { output_tokens: 1 }, body: 'ignored-fixture'
+        }
+      }],
+      total: 1, page: 1, page_size: 20
+    })
+    const wrapper = mount(OpsSystemLogTable, { global: { stubs: { Select: SelectStub, Pagination: PaginationStub } } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('observed_usage.output=16493')
+    expect(wrapper.text()).toContain('billable_output=1')
+    expect(wrapper.text()).toContain('timed_out=false')
+    expect(wrapper.text()).not.toContain('observed_usage.input=0')
+    expect(wrapper.text()).not.toContain('ignored-fixture')
+    wrapper.unmount()
+  })
+
   it('keeps database access-log persistence opt-in', async () => {
     const wrapper = mount(OpsSystemLogTable, {
       global: {

@@ -106,16 +106,16 @@ const doughnutOptions = computed(() => ({
 
 <style scoped>
 .signal-charts { min-width: 0; }
-.signal-chart-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 16px; margin-bottom: 16px; border: 1px solid var(--signal-line, var(--dashboard-line)); border-radius: 10px; background: var(--signal-surface, var(--dashboard-surface)); }
+.signal-chart-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 16px; margin-bottom: 16px; border: 1px solid var(--signal-line, var(--dashboard-line)); border-radius: 12px; background: var(--signal-surface, var(--dashboard-surface)); }
 .signal-date-control, .signal-chart-actions { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .signal-date-control > span, .signal-chart-actions label { font-size: 12px; color: var(--signal-muted, var(--dashboard-muted)); flex-shrink: 0; }
 .signal-granularity { width: 108px; }
-.signal-refresh { display: grid; place-items: center; width: 38px; height: 38px; flex-shrink: 0; color: var(--signal-muted, var(--dashboard-muted)); border: 1px solid var(--signal-line, var(--dashboard-line)); border-radius: 6px; background: var(--signal-surface, var(--dashboard-surface)); }
+.signal-refresh { display: grid; place-items: center; width: 36px; height: 36px; flex-shrink: 0; color: var(--signal-muted, var(--dashboard-muted)); border: 1px solid var(--signal-line, var(--dashboard-line)); border-radius: 8px; background: var(--signal-surface, var(--dashboard-surface)); }
 .signal-refresh:hover { color: var(--signal-accent, var(--dashboard-accent)); }
 .signal-refresh:focus-visible { outline: 2px solid var(--signal-accent, var(--dashboard-accent)); outline-offset: 3px; }
 .signal-refresh:disabled { opacity: .45; cursor: wait; }
-.signal-chart-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 20px; }
-.signal-trend, .signal-distribution { border: 1px solid var(--signal-line, var(--dashboard-line)); border-radius: 10px; overflow: hidden; min-width: 0; background: var(--signal-surface, var(--dashboard-surface)); }
+.signal-chart-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; }
+.signal-trend, .signal-distribution { border: 1px solid var(--signal-line, var(--dashboard-line)); border-radius: 12px; overflow: hidden; min-width: 0; background: var(--signal-surface, var(--dashboard-surface)); }
 .signal-trend :deep(.card) { border: 0; border-radius: 0; box-shadow: none; background: transparent; padding: 16px; }
 .signal-trend :deep(h3), .signal-distribution h2 { margin: 0 0 18px; font-size: 14px; font-weight: 600; color: var(--signal-text, var(--dashboard-text)); }
 .signal-trend :deep(.h-48) { height: 240px; }

@@ -4,7 +4,7 @@
  */
 
 import { apiClient } from '../client'
-import type { AdminUsageLog, UsageQueryParams, PaginatedResponse, UsageRequestType } from '@/types'
+import type { AdminUsageLog, AnthropicStreamFilter, UsageQueryParams, PaginatedResponse, UsageRequestType } from '@/types'
 import type { EndpointStat } from '@/types'
 
 // ==================== Types ====================
@@ -82,6 +82,7 @@ export interface CreateUsageCleanupTaskRequest {
 
 export interface AdminUsageQueryParams extends UsageQueryParams {
   platform?: string
+  anthropic_stream_status?: AnthropicStreamFilter
   request_id?: string
   user_id?: number
   exact_total?: boolean
@@ -120,6 +121,7 @@ export async function list(
  */
 export async function getStats(params: {
   platform?: string
+  anthropic_stream_status?: AnthropicStreamFilter
   user_id?: number
   api_key_id?: number
   account_id?: number

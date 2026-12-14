@@ -195,6 +195,10 @@ type SettingService struct {
 	openAIQuotaAutoPauseSettingsSF    singleflight.Group
 	openAIAPIKeyHealthBreakerCache    atomic.Value // *cachedOpenAIAPIKeyHealthBreakerSettings
 
+	anthropicDrainCache   atomic.Pointer[cachedAnthropicDrainPolicy]
+	anthropicDrainWriteMu sync.Mutex
+	anthropicDrainRefresh singleflight.Group
+
 	// openAIResponseHeaderTimeoutCache lets the HTTP upstream client read the
 	// admin-configurable OpenAI response-header timeout without a DB hit per
 	// request. SetOpenAIResponseHeaderTimeoutSettings refreshes it immediately.

@@ -116,7 +116,10 @@ const route = useRoute()
 const origin = window.location.origin
 const keys = ref<ApiKey[]>([])
 const settings = ref<Awaited<ReturnType<typeof authAPI.getPublicSettings>> | null>(null)
-const selectedClient = ref<ConnectClient>('claude')
+const routeClient = typeof route.query.client === 'string' && (CONNECT_CLIENTS as readonly string[]).includes(route.query.client)
+  ? (route.query.client as ConnectClient)
+  : 'claude'
+const selectedClient = ref<ConnectClient>(routeClient)
 const clientCards = computed(() => CONNECT_CLIENTS.filter(client => client !== 'ccswitch' || (settings.value && !settings.value.hide_ccs_import_button)).map(id => ({ id, name: t(`connectHub.clients.${id}`), summary: t(`connectHub.clientHints.${id}`) })))
 const guide = computed(() => CONNECT_GUIDES[selectedClient.value])
 const selectedKeyId = ref<number | null>(null)

@@ -700,6 +700,13 @@ gateway:
   # Stream data interval timeout (seconds), 0=disable
   # 流数据间隔超时（秒），0=禁用
   stream_data_interval_timeout: 180
+  # 普通 Anthropic API Key Messages 流在客户端断开后继续读取用量，可能增加采购成本。
+  # 仅用于普通转发，默认关闭。建议先限定账号，以 180 秒灰度，确认上游行为后再试 540 或 600 秒。
+  anthropic_disconnect_drain_enabled: false
+  # 从检测到断开时起算，范围 1–900 秒。续读期间取代上方的空闲超时，心跳与新数据均不重置。
+  anthropic_disconnect_drain_timeout_seconds: 180
+  # 允许续读的本站上游账号 ID，例如 [101, 102]。空列表表示所有符合条件的账号。
+  anthropic_disconnect_drain_account_ids: []
   # BPS 原始响应读取无进展超时；默认 120 秒，0 禁用，启用时允许 30–300 秒。
   # 上游 SSE 注释和下游 keepalive 不续期；不重放已接受的生成。
   excel_bps_stream_data_interval_timeout: 120

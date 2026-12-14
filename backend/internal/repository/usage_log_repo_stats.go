@@ -735,6 +735,7 @@ func (r *usageLogRepository) GetStatsWithFilters(ctx context.Context, filters Us
 	conditions := make([]string, 0, 9)
 	args := make([]any, 0, 9)
 	conditions, args = appendUsageLogPlatformCondition(conditions, args, filters.Platform, "")
+	conditions, args = appendAnthropicStreamStatusCondition(conditions, args, filters.AnthropicStreamStatus, "")
 
 	if filters.UserID > 0 {
 		conditions = append(conditions, fmt.Sprintf("user_id = $%d", len(args)+1))

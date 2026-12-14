@@ -20,6 +20,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+var errClaudeStreamRedirect = errors.New("Claude streaming upstream redirect refused")
+
 // 重试相关常量
 const (
 	// 最大尝试次数（包含首次请求）。过多重试会导致请求堆积与资源耗尽。
@@ -505,8 +507,44 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 		}
 	}
 
-	// Claude requests retain downstream cancellation, including header waits and retries.
-	// Detached billing tasks still persist any usage observed before disconnect.
+	// Keep the original cancellation signal on routing, request construction
+	// and retries. Only the current HTTP exchange may outlive the downstream.
+	var drain *anthropicDrain
+	var drainTimeout time.Duration
+	if reqStream {
+		drainTimeout = s.AnthropicStreamDrainTimeout(ctx, account, reqModel)
+	}
+	if drainTimeout > 0 {
+		if ctx.Err() != nil || c.Request.Context().Err() != nil {
+			return nil, context.Canceled
+		}
+		drain = s.newAnthropicDrain(ctx, c.Request.Context(), account.ID, drainTimeout)
+		defer drain.close()
+		ctx = context.WithValue(ctx, anthropicDrainKey{}, drain)
+	}
+	send := func(req *http.Request) (*http.Response, error) {
+		if drain != nil {
+			if ctx.Err() != nil || c.Request.Context().Err() != nil {
+				return nil, context.Canceled
+			}
+			if drain.upstream.Err() != nil {
+				return nil, context.Cause(drain.upstream)
+			}
+			// The repository installs its own cancel-on-close child, for both
+			// ordinary and fingerprinted clients. Preserve builder context values.
+			wire := apiKeyUpstreamContext{Context: drain.upstream, values: context.WithoutCancel(req.Context())}
+			req = req.WithContext(WithHTTPUpstreamRedirectsDisabled(wire))
+		}
+		response, sendErr := s.httpUpstream.DoWithTLS(req, proxyURL, account.ID, account.Concurrency, tlsProfile)
+		if drain != nil && sendErr == nil && response != nil && response.StatusCode >= 300 && response.StatusCode < 400 {
+			// The caller must not accept a redirect body as billable SSE.
+			if response.Body != nil {
+				_ = response.Body.Close()
+			}
+			return nil, errClaudeStreamRedirect
+		}
+		return response, sendErr
+	}
 	// 重试循环
 	var resp *http.Response
 	var recoveryRequest *http.Request
@@ -524,11 +562,20 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 		recoveryRequest = upstreamReq
 
 		// 发送请求
-		resp, err = s.httpUpstream.DoWithTLS(upstreamReq, proxyURL, account.ID, account.Concurrency, tlsProfile)
+		resp, err = send(upstreamReq)
 		s.rateLimitService.observeQualityResponse(upstreamReq.Context(), account, resp, err)
+		if drain != nil && (err != nil || resp == nil || resp.StatusCode >= 300) && (ctx.Err() != nil || c.Request.Context().Err() != nil || drain.upstream.Err() != nil) {
+			if resp != nil && resp.Body != nil {
+				_ = resp.Body.Close()
+			}
+			return drain.headerFailure(ctx, account, resp, originalModel, mappedModel, startTime)
+		}
 		if err != nil {
 			if resp != nil && resp.Body != nil {
 				_ = resp.Body.Close()
+			}
+			if errors.Is(err, errClaudeStreamRedirect) {
+				return nil, err
 			}
 			return nil, s.handleUpstreamTransportError(ctx, c, account, err, OpsUpstreamErrorEvent{
 				UpstreamURL: safeUpstreamURL(upstreamReq.URL.String()),
@@ -608,7 +655,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 					filteredBody := FilterThinkingBlocksForRetry(body, reqModel)
 					retryReq, retryWireBody, buildErr := s.buildUpstreamRequest(ctx, c, account, filteredBody, token, tokenType, reqModel, reqStream, shouldMimicClaudeCode)
 					if buildErr == nil {
-						retryResp, retryErr := s.httpUpstream.DoWithTLS(retryReq, proxyURL, account.ID, account.Concurrency, tlsProfile)
+						retryResp, retryErr := send(retryReq)
 						s.rateLimitService.observeQualityResponse(retryReq.Context(), account, retryResp, retryErr)
 						if retryErr == nil {
 							if isAnthropicRequestTooLarge(account, retryResp) {
@@ -654,7 +701,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 									filteredBody2 := FilterSignatureSensitiveBlocksForRetry(body, reqModel)
 									retryReq2, retryWireBody2, buildErr2 := s.buildUpstreamRequest(ctx, c, account, filteredBody2, token, tokenType, reqModel, reqStream, shouldMimicClaudeCode)
 									if buildErr2 == nil {
-										retryResp2, retryErr2 := s.httpUpstream.DoWithTLS(retryReq2, proxyURL, account.ID, account.Concurrency, tlsProfile)
+										retryResp2, retryErr2 := send(retryReq2)
 										s.rateLimitService.observeQualityResponse(retryReq2.Context(), account, retryResp2, retryErr2)
 										if retryErr2 == nil {
 											if retryResp2.StatusCode < 400 {
@@ -737,7 +784,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 						logger.LegacyPrintf("service.gateway", "Account %d: detected budget_tokens constraint error, retrying with rectified budget (budget_tokens=%d, max_tokens=%d)", account.ID, BudgetRectifyBudgetTokens, BudgetRectifyMaxTokens)
 						budgetRetryReq, budgetWireBody, buildErr := s.buildUpstreamRequest(ctx, c, account, rectifiedBody, token, tokenType, reqModel, reqStream, shouldMimicClaudeCode)
 						if buildErr == nil {
-							budgetRetryResp, retryErr := s.httpUpstream.DoWithTLS(budgetRetryReq, proxyURL, account.ID, account.Concurrency, tlsProfile)
+							budgetRetryResp, retryErr := send(budgetRetryReq)
 							s.rateLimitService.observeQualityResponse(budgetRetryReq.Context(), account, budgetRetryResp, retryErr)
 							if retryErr == nil {
 								if budgetRetryResp.StatusCode < 400 {
@@ -982,6 +1029,8 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 	var usage *ClaudeUsage
 	var firstTokenMs *int
 	var clientDisconnect bool
+	var streamAudit *AnthropicStreamAudit
+	var usageUnavailable bool
 	if reqStream {
 		var recoveryResult *streamingResult
 		var recoveryErr error
@@ -993,6 +1042,9 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 		streamResult, err := s.handleStreamingResponse(ctx, resp, c, account, startTime, originalModel, reqModel, shouldMimicClaudeCode)
 		recordClaudeRecoveryFinal(c, account, streamResult)
 		if err != nil {
+			if streamResult != nil && streamResult.clientDisconnect && streamResult.audit != nil {
+				return partialStreamUsageResult(c, resp, streamResult, originalModel, mappedModel, startTime, err), err
+			}
 			var sseErr *sseStreamErrorEventError
 			if errors.As(err, &sseErr) {
 				if isAnthropicStructuredSafetyRejection([]byte(sseErr.RawData)) {
@@ -1007,7 +1059,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 					// instead of turning the terminal attempt into another failover.
 					return partial, err
 				}
-				if partial != nil || c.Writer.Size() != writerSizeBeforeStream {
+				if (partial != nil && !partial.UsageUnavailable) || c.Writer.Size() != writerSizeBeforeStream {
 					return partial, errors.New("stream usage incomplete: upstream semantic stream failure")
 				}
 				return nil, policyErr
@@ -1022,6 +1074,8 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 		usage = streamResult.usage
 		firstTokenMs = streamResult.firstTokenMs
 		clientDisconnect = streamResult.clientDisconnect
+		streamAudit = streamResult.audit
+		usageUnavailable = streamResult.unavailable()
 	} else {
 		usage, err = s.handleNonStreamingResponse(ctx, resp, c, account, originalModel, reqModel)
 		if err != nil {
@@ -1033,6 +1087,8 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 		RequestID:                     resp.Header.Get("x-request-id"),
 		UpstreamHeaders:               resp.Header,
 		Usage:                         *usage,
+		AnthropicStream:               streamAudit,
+		UsageUnavailable:              usageUnavailable,
 		Model:                         originalModel, // 使用原始模型用于计费和日志
 		UpstreamModel:                 mappedModel,
 		UpstreamResponseModel:         observedUpstreamResponseModel(c),

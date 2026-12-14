@@ -325,7 +325,7 @@ func (h *UsageHandler) List(c *gin.Context) {
 	if isObserverUsageRequest(c) {
 		out := make([]dto.AdminUsageLog, 0, len(records))
 		for i := range records {
-			out = append(out, *dto.UsageLogFromServiceAdmin(&records[i]))
+			out = append(out, *observerUsageLog(&records[i]))
 		}
 		response.Paginated(c, out, result.Total, page, pageSize)
 		return
@@ -505,10 +505,22 @@ func (h *UsageHandler) GetByID(c *gin.Context) {
 	}
 
 	if isObserverUsageRequest(c) {
-		response.Success(c, dto.UsageLogFromServiceAdmin(record))
+		response.Success(c, observerUsageLog(record))
 		return
 	}
 	response.Success(c, &h.userUsageLogs(c, []service.UsageLog{*record})[0])
+}
+
+// Keep the observer's existing cost fields, but restrict the upstream stream
+// evidence and correlation identifiers to the admin usage endpoint.
+func observerUsageLog(record *service.UsageLog) *dto.AdminUsageLog {
+	log := dto.UsageLogFromServiceAdmin(record)
+	if log != nil && log.ProcurementCostSnapshot != nil && log.ProcurementCostSnapshot.AnthropicStream != nil {
+		snapshot := *log.ProcurementCostSnapshot
+		snapshot.AnthropicStream = nil
+		log.ProcurementCostSnapshot = &snapshot
+	}
+	return log
 }
 
 func (h *UsageHandler) userMaySeeUpstreamResponseModel(c *gin.Context) bool {

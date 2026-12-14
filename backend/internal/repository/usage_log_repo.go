@@ -64,6 +64,30 @@ func appendRawUsageLogModelWhereCondition(conditions []string, args []any, model
 	return conditions, args
 }
 
+// Missing snapshots (including historical rows) never imply a disconnect or a
+// completed settlement. Use JSONB directly and leave unfiltered reads unchanged.
+func appendAnthropicStreamStatusCondition(conditions []string, args []any, status, prefix string) ([]string, []any) {
+	stream := prefix + "procurement_cost_snapshot->'anthropic_stream'"
+	switch status {
+	case "":
+		return conditions, args
+	case "needs_review":
+		return append(conditions, stream+"->>'needs_review' = 'true'"), args
+	case "any_disconnect":
+		return append(conditions, stream+"->>'disconnect_reason' <> ''"), args
+	default:
+		return append(conditions, fmt.Sprintf("%s->>'status' = $%d", stream, len(args)+1)), append(args, status)
+	}
+}
+
+func appendAnthropicStreamStatusQuery(query string, args []any, status, prefix string) (string, []any) {
+	conditions, args := appendAnthropicStreamStatusCondition(nil, args, status, prefix)
+	if len(conditions) == 0 {
+		return query, args
+	}
+	return query + " AND " + conditions[0], args
+}
+
 func appendUsageLogBillingModeWhereCondition(conditions []string, args []any, billingMode string) ([]string, []any) {
 	return appendUsageLogBillingModeWhereConditionWithAlias(conditions, args, billingMode, "")
 }

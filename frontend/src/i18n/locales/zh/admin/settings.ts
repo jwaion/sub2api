@@ -1346,6 +1346,31 @@ export default {
         saved: '流超时设置保存成功',
         saveFailed: '保存流超时设置失败'
       },
+      anthropicDisconnectDrain: {
+        title: 'Claude 流式断连续读',
+        description: '客户端断开后，继续读取上游返回的最终用量。仅适用于关闭自动透传的 Anthropic API Key 账号和 Claude 流式 Messages 请求。',
+        enabled: '启用断连续读',
+        costHint: '续读期间上游可能继续生成并收取费用。新增用量会标记为待核对，不自动向用户追扣。',
+        seconds: '最长续读时间（秒）',
+        secondsHint: '从检测到断开时起算，心跳和新数据不会延长时限。建议先试用 180 秒。',
+        invalidSeconds: '请输入 1 至 900 之间的整数。',
+        scope: '生效范围',
+        selected: '指定账号',
+        all: '全部符合条件的账号',
+        allWarning: '保存后将对全部符合条件的账号启用续读，可能增加采购成本。建议先选指定账号试用。',
+        accountIds: '灰度账号 ID',
+        accountHint: '填写本站的上游账号 ID，多个 ID 用逗号分隔。',
+        invalidAccounts: '请填写至少一个正整数账号 ID，或明确选择全部符合条件的账号。',
+        deployment: '当前使用部署配置',
+        overridden: '当前使用后台设置，优先于配置文件和环境变量',
+        effect: '保存后对本节点的新请求生效，其他节点通常在 30 秒内同步。',
+        reset: '恢复部署配置',
+        resetHint: '将清除后台保存的设置，重新使用各节点的配置文件和环境变量。开关、时限和账号范围都可能改变。',
+        resetDone: '已恢复部署配置。',
+        saved: 'Claude 流式断连续读设置已保存。',
+        saveFailed: '保存失败，请重试。',
+        loadFailed: '无法读取断连续读设置，请重新加载后编辑。'
+      },
       openaiResponseHeaderTimeout: {
         title: 'OpenAI 响应头超时',
         description:

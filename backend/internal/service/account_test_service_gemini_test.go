@@ -4,13 +4,30 @@ package service
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/geminicli"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+func TestGeminiAccountConnectionWithTaggedModelMapping(t *testing.T) {
+	const model = "[Vertex AI Express]gemini-4-argon"
+	account := &Account{Platform: PlatformGemini, Type: AccountTypeAPIKey, Credentials: map[string]any{
+		"api_key": "test-key", "model_mapping": map[string]any{"gemini-alias": model},
+	}}
+	upstream := &geminiCompatHTTPUpstreamStub{response: newJSONResponse(http.StatusOK, "data: [DONE]\n\n")}
+	svc := &AccountTestService{cfg: &config.Config{}, httpUpstream: upstream}
+	c, rec := newTestContext()
+
+	require.NoError(t, svc.testGeminiAccountConnection(c, account, "gemini-alias", "hi"))
+	require.Equal(t, 1, upstream.calls)
+	require.Equal(t, "/v1beta/models/%5BVertex%20AI%20Express%5Dgemini-4-argon:streamGenerateContent?alt=sse", upstream.lastReq.URL.RequestURI())
+	require.Contains(t, rec.Body.String(), `"type":"test_complete"`)
+}
 
 func TestCreateGeminiTestPayload_ImageModel(t *testing.T) {
 	t.Parallel()
