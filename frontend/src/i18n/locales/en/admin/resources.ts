@@ -554,7 +554,8 @@ export default {
         requestFilter: 'Billing request ID (details only)',
         cleanupUnavailable: 'Reset stream usage and request ID filters before cleaning up records.',
         costNote: 'Account cost is a local estimate. Check the upstream bill for the actual cost.',
-        note: 'Use upstream observations for reconciliation. See the billing record for local token counts and charges.'
+        finalBillingNote: 'This request was billed once using the final cumulative usage confirmed by the upstream.',
+        note: 'Observed upstream usage may differ from billed usage. See the billing record for local token counts and charges.'
       },
 
       title: 'Usage Records',

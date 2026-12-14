@@ -370,7 +370,7 @@
       <div class="max-w-[calc(100vw-1rem)] whitespace-normal rounded-lg border border-gray-700 bg-gray-900 px-3 py-2.5 text-xs text-white shadow-xl dark:border-gray-600 dark:bg-gray-800">
         <div class="space-y-1.5">
           <div v-if="streamAudit" data-testid="stream-audit-details" class="max-w-80 space-y-1 border-b border-gray-700 pb-2">
-            <p class="font-semibold text-amber-300">{{ t(`admin.usage.streamAudit.${streamAudit.status}`) }}</p>
+            <p class="font-semibold" :class="streamAudit.needs_review ? 'text-amber-300' : 'text-sky-300'">{{ t(`admin.usage.streamAudit.${streamAudit.status}`) }}</p>
             <div v-if="streamAudit.before_disconnect" class="flex justify-between gap-4">
               <span>{{ t('admin.usage.streamAudit.outputBefore') }}</span>
               <span>{{ streamAudit.before_disconnect.output_known ? streamAudit.before_disconnect.usage.output_tokens.toLocaleString() : t('usage.unknown') }}</span>
@@ -381,7 +381,7 @@
             </div>
             <div class="flex justify-between gap-4">
               <span>{{ t('admin.usage.streamAudit.outputBilled') }}</span>
-              <span>{{ tokenTooltipData?.output_tokens.toLocaleString() }}</span>
+              <span data-testid="stream-audit-billed-output">{{ tokenTooltipData?.output_tokens.toLocaleString() }}</span>
             </div>
             <div class="flex justify-between gap-4">
               <span>{{ t('admin.usage.streamAudit.finalReceived') }}</span>
@@ -392,7 +392,7 @@
               <span>{{ streamAudit.drain_ms.toLocaleString() }}</span>
             </div>
             <p v-if="streamAudit.upstream_request_id" class="break-all">{{ t('admin.usage.streamAudit.traceId') }} {{ streamAudit.upstream_request_id }}</p>
-            <p class="text-gray-300">{{ t('admin.usage.streamAudit.note') }}</p>
+            <p class="text-gray-300">{{ t(billedFromFinalUsage ? 'admin.usage.streamAudit.finalBillingNote' : 'admin.usage.streamAudit.note') }}</p>
           </div>
           <div>
             <div class="text-xs font-semibold text-gray-300 mb-1">{{ t('usage.tokenDetails') }}</div>
@@ -831,6 +831,11 @@ const tokenTooltipData = ref<AdminUsageLog | null>(null)
 const streamAudit = computed(() => !observerMode && props.cacheRateAudience === 'admin'
   ? tokenTooltipData.value?.procurement_cost_snapshot?.anthropic_stream
   : undefined)
+const billedFromFinalUsage = computed(() => {
+  const audit = streamAudit.value
+  return audit?.status === 'recovered' && !audit.needs_review && audit.observed.final &&
+    audit.observed.output_known && audit.observed.usage.output_tokens === tokenTooltipData.value?.output_tokens
+})
 
 const getRequestTypeLabel = (row: AdminUsageLog): string => {
   const requestType = resolveUsageRequestType(row)

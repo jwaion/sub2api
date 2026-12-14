@@ -14,9 +14,8 @@ import (
 	"go.uber.org/zap"
 )
 
-// AnthropicStreamAudit belongs to the admin procurement snapshot. Observed is
-// evidence from the wire, NOT a second charge or proof of a supplier debit.
-// UsageLog's counters and costs continue to describe the customer bill.
+// AnthropicStreamAudit preserves the upstream counts for administrators.
+// The customer bill uses the selected usage after normal pricing adjustments.
 type AnthropicStreamAudit struct {
 	Status            string                   `json:"status"`
 	NeedsReview       bool                     `json:"needs_review"`
@@ -275,9 +274,6 @@ func (a *AnthropicStreamAudit) finish(ctx context.Context, accountID int64, mode
 	a.Status = "interrupted"
 	if a.BeforeDisconnect != nil {
 		a.Status = "disconnected"
-		if a.BeforeDisconnect.Usage != observed.Usage || !a.BeforeDisconnect.Any {
-			a.NeedsReview = true
-		}
 		if observed.Final && !a.BeforeDisconnect.Final {
 			a.Status = "recovered"
 		}
@@ -302,18 +298,22 @@ func (a *AnthropicStreamAudit) finish(ctx context.Context, accountID int64, mode
 	}
 }
 
+// A terminal cumulative snapshot already includes the pre-disconnect tokens.
+// A timeout or an incomplete stream cannot justify charging a later estimate.
+func (a *AnthropicStreamAudit) billableSnapshot() AnthropicStreamSnapshot {
+	if !a.Observed.Final && a.BeforeDisconnect != nil {
+		return *a.BeforeDisconnect
+	}
+	return a.Observed
+}
+
 func (r *streamingResult) unavailable() bool {
 	if r.audit == nil {
 		return false
 	}
-	s := r.audit.Observed
-	if r.audit.BeforeDisconnect != nil {
-		s = *r.audit.BeforeDisconnect
-	}
-	// An all-zero start alone is inconclusive. A confirmed all-zero
-	// terminal may validate it, without charging post-disconnect units.
-	confirmedZero := r.audit.Observed.Final && !r.audit.Observed.Usage.hasObservedTokens()
-	return !s.Any || (!s.Final && !s.Usage.hasObservedTokens() && !confirmedZero)
+	s := r.audit.billableSnapshot()
+	// An all-zero start alone is inconclusive. An explicit final zero is valid.
+	return !s.Any || (!s.Final && !s.Usage.hasObservedTokens())
 }
 
 // Upstream acceptance is unknown when transport ends during the header wait.

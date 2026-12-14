@@ -109,19 +109,21 @@ func TestAnthropicDisconnectHistoricalWindows(t *testing.T) {
 						}
 						a := st.finish(t)
 						require.Equal(t, delivered, st.rec.Body.String(), "no keepalive during drain")
-						require.Equal(t, 1, st.r.usage.OutputTokens)
+						require.Equal(t, 1, a.BeforeDisconnect.Usage.OutputTokens)
 						require.Equal(t, 85240, st.r.usage.CacheReadInputTokens)
 						require.Nil(t, st.r.firstTokenMs)
-						require.True(t, a.NeedsReview)
+						require.Equal(t, late >= wait, a.NeedsReview)
 						require.Equal(t, int64(min(wait, late)*1000), a.DrainMS)
 						if late < wait {
 							require.Equal(t, "recovered", a.Status)
 							require.True(t, a.Observed.Final)
 							require.Equal(t, 128000, a.Observed.Usage.OutputTokens)
+							require.Equal(t, a.Observed.Usage, *st.r.usage)
 						} else {
 							require.Equal(t, "timeout", a.Status)
 							require.False(t, a.Observed.Final)
 							require.Equal(t, 1, a.Observed.Usage.OutputTokens)
+							require.Equal(t, a.BeforeDisconnect.Usage, *st.r.usage)
 						}
 					})
 				})
@@ -169,7 +171,9 @@ func TestAnthropicDisconnectDeliveryFailures(t *testing.T) {
 				require.Equal(t, "recovered", a.Status)
 				require.Equal(t, 128000, a.Observed.Usage.OutputTokens)
 				require.Equal(t, delivered, st.rec.Body.String())
-				require.Equal(t, strings.HasPrefix(mode, "heartbeat"), st.r.unavailable())
+				require.Equal(t, a.Observed.Usage, *st.r.usage)
+				require.False(t, st.r.unavailable())
+				require.False(t, a.NeedsReview)
 			})
 		})
 	}
@@ -207,7 +211,12 @@ func TestAnthropicDisconnectUpstreamOutcomes(t *testing.T) {
 				require.Equal(t, tc.end, a.EndReason)
 				require.Equal(t, tc.output, a.Observed.Usage.OutputTokens)
 				require.Equal(t, tc.final, a.Observed.Final)
-				require.Equal(t, min(tc.output, 1), st.r.usage.OutputTokens)
+				require.Equal(t, !tc.final, a.NeedsReview)
+				if tc.final {
+					require.Equal(t, tc.output, st.r.usage.OutputTokens)
+				} else {
+					require.Equal(t, 1, st.r.usage.OutputTokens)
+				}
 			})
 		})
 	}
@@ -226,6 +235,57 @@ func TestAnthropicDisconnectSparseTerminalZero(t *testing.T) {
 		require.Equal(t, 13, st.r.usage.OutputTokens)
 		require.True(t, a.Observed.Final)
 	})
+}
+
+func TestAnthropicDisconnectSelectsOneCumulativeSnapshot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := startDrainTest(t, 610, 0, 0, "")
+		st.send(t, drainStart+"data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":45}}\n\n")
+		st.disconnect()
+		synctest.Wait()
+		// An explicit final correction can be lower and can also change other counters.
+		st.send(t, `data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":7,"output_tokens":30,"cache_read_input_tokens":85241}}`+"\n\n")
+		a := st.finish(t)
+		require.Equal(t, 45, a.BeforeDisconnect.Usage.OutputTokens)
+		require.Equal(t, 2, a.BeforeDisconnect.Usage.InputTokens)
+		require.Equal(t, 30, st.r.usage.OutputTokens)
+		require.Equal(t, 7, st.r.usage.InputTokens)
+		require.Equal(t, 85241, st.r.usage.CacheReadInputTokens)
+		require.Equal(t, 50, st.r.usage.CacheCreationInputTokens)
+		require.Equal(t, a.Observed.Usage, *st.r.usage)
+		require.False(t, st.r.unavailable())
+		require.False(t, a.NeedsReview)
+	})
+}
+
+func TestAnthropicDisconnectNoInitialEvidence(t *testing.T) {
+	for _, complete := range []bool{false, true} {
+		t.Run(fmt.Sprintf("final=%t", complete), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				st := startDrainTest(t, 10, 0, 0, "")
+				st.disconnect()
+				synctest.Wait()
+				st.send(t, drainStart)
+				if complete {
+					st.send(t, drainFinal)
+				} else {
+					st.send(t, "data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":45}}\n\n")
+					require.NoError(t, st.upstream.Close())
+				}
+				a := st.finish(t)
+				require.False(t, a.BeforeDisconnect.Any)
+				require.Equal(t, complete, a.Observed.Final)
+				require.Equal(t, !complete, a.NeedsReview)
+				require.Equal(t, !complete, st.r.unavailable())
+				if complete {
+					require.Equal(t, 128000, st.r.usage.OutputTokens)
+				} else {
+					require.Equal(t, 45, a.Observed.Usage.OutputTokens)
+					require.Zero(t, *st.r.usage)
+				}
+			})
+		})
+	}
 }
 
 func TestAnthropicDisconnectPreservesIdleError(t *testing.T) {
@@ -260,7 +320,8 @@ func TestAnthropicDisconnectConcurrentFinal(t *testing.T) {
 			a := st.finish(t)
 			require.True(t, a.Observed.Final)
 			require.Equal(t, 128000, a.Observed.Usage.OutputTokens)
-			require.Equal(t, a.BeforeDisconnect.Usage.OutputTokens, st.r.usage.OutputTokens)
+			require.Equal(t, 128000, st.r.usage.OutputTokens)
+			require.False(t, a.NeedsReview)
 		}
 		require.Empty(t, anthropicDrainCapacity)
 	})
@@ -299,7 +360,9 @@ func TestAnthropicDisconnectToolRecoveryHandoff(t *testing.T) {
 				require.Error(t, err)
 				require.Zero(t, attempts)
 				require.NotNil(t, result.audit)
-				require.Equal(t, 1, result.usage.OutputTokens)
+				require.Equal(t, 1, result.audit.BeforeDisconnect.Usage.OutputTokens)
+				require.Equal(t, 128000, result.usage.OutputTokens)
+				require.False(t, result.audit.NeedsReview)
 				require.Equal(t, 128000, result.audit.Observed.Usage.OutputTokens)
 				require.NotContains(t, writer.Body.String(), "message_start")
 			})
@@ -381,13 +444,14 @@ func TestAnthropicDisconnectBeforeHeaders(t *testing.T) {
 			require.EqualValues(t, 1, transport.calls.Load())
 			require.NotNil(t, result)
 			require.True(t, result.ClientDisconnect)
-			require.True(t, result.UsageUnavailable)
+			require.Equal(t, status != 200, result.UsageUnavailable)
 			require.Empty(t, rec.Body.String())
 			require.NotNil(t, result.AnthropicStream)
-			require.True(t, result.AnthropicStream.NeedsReview)
+			require.Equal(t, status != 200, result.AnthropicStream.NeedsReview)
 			switch status {
 			case 200:
 				require.Equal(t, 128000, result.AnthropicStream.Observed.Usage.OutputTokens)
+				require.Equal(t, result.AnthropicStream.Observed.Usage, result.Usage)
 			case 0:
 				require.Equal(t, "timeout", result.AnthropicStream.Status)
 			}

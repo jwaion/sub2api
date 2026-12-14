@@ -194,14 +194,17 @@ const baseImageRow = {
 }
 
 describe('admin UsageTable tooltip', () => {
-  it('separates observed stream usage from billed output and hides it for users', async () => {
+  it.each([
+    { needsReview: false, output: 16493, note: 'finalBillingNote' },
+    { needsReview: true, output: 1, note: 'note' },
+  ])('shows the recorded stream bill and hides audit data for users (review=$needsReview)', async ({ needsReview, output, note }) => {
     const snapshot = {
-      status: 'recovered', needs_review: true, drain_ms: 6000, upstream_request_id: 'trace-fixture',
+      status: 'recovered', needs_review: needsReview, drain_ms: 6000, upstream_request_id: 'trace-fixture',
       before_disconnect: { output_known: true, usage: { output_tokens: 1 } },
       observed: { output_known: true, final: true, usage: { output_tokens: 16493 } },
     }
     const row = {
-      ...baseImageRow, image_count: 0, billing_mode: 'token', request_type: 'stream', output_tokens: 1,
+      ...baseImageRow, image_count: 0, billing_mode: 'token', request_type: 'stream', output_tokens: output,
       procurement_cost_snapshot: { anthropic_stream: snapshot },
     }
     const wrapper = mount(UsageTable, {
@@ -209,13 +212,15 @@ describe('admin UsageTable tooltip', () => {
       global: { stubs: { DataTable: { props: ['data'], template: '<div><slot name="cell-stream" :row="data[0]"/><slot name="cell-tokens" :row="data[0]"/></div>' }, EmptyState: true, Icon: true, Teleport: true } },
     })
     try {
-      expect(wrapper.get('[data-testid="stream-audit-status"]').text()).toContain('admin.usage.streamAudit.needs_review')
+      const badge = wrapper.get('[data-testid="stream-audit-status"]').text()
+      expect(badge.includes('admin.usage.streamAudit.needs_review')).toBe(needsReview)
       await wrapper.get('.group.relative').trigger('click')
       await nextTick()
       const details = wrapper.get('[data-testid="stream-audit-details"]').text()
       expect(details).toContain('admin.usage.streamAudit.outputBefore1')
       expect(details).toContain('admin.usage.streamAudit.outputObserved16,493')
-      expect(details).toContain('admin.usage.streamAudit.outputBilled1')
+      expect(wrapper.get('[data-testid="stream-audit-billed-output"]').text()).toBe(output.toLocaleString())
+      expect(details).toContain(`admin.usage.streamAudit.${note}`)
       expect(details).toContain('trace-fixture')
       await wrapper.setProps({ cacheRateAudience: 'user' })
       expect(wrapper.find('[data-testid="stream-audit-status"]').exists()).toBe(false)

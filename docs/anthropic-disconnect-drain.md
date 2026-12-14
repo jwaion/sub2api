@@ -1,6 +1,6 @@
 # Claude 流式断连计量与对账
 
-适用基线为二开 `production` 的 2.29.2（`89c5a4ed8`）。对照版本为官方 `main` 的 0.2.29（`b0d971761`）。功能默认关闭。管理员可以先用现有使用记录和系统日志查看新发生的异常，再选一个账号开启续读。
+从二开版 `v1.0.1` 起，已启用续读的请求在取得可信最终用量后按最终累计值自动结算一次。升级沿用已有设置，默认仍为关闭。开启前请向用户说明，取消请求或断开连接后，上游仍可能继续生成，这部分已确认的用量会计入费用。
 
 ## 先看一笔账
 
@@ -10,13 +10,16 @@
 | --- | ---: | --- |
 | 客户端正常连接，完整结束 | 16493 | 普通使用记录 |
 | 已读到最终用量后下游写失败 | 16493 | 断连前已有最终用量 |
-| 断连时只有起始帧，续读收到最终用量 | 1 | 断开前 1、上游观测 16493、账单输出 1，差额待核对 |
+| 断连时只有起始帧，续读收到最终用量 | 16493 | 断开前 1、上游观测 16493、账单输出 16493，无需人工核对 |
 | 断连后达到总时限，仍只有起始帧 | 1 | 超时、最终用量未知、待核对 |
-| 断开前没有任何有效计量 | 暂不扣费 | 在系统日志查询，包括后续读到的用量。保留现有在途预留至 TTL，不创建零费用成功单 |
+| 收到首帧前断连，续读取到完整最终用量 | 16493 | 断开前未知，按最终累计量正常计费 |
+| 断开前没有有效计量，续读也未确认最终用量 | 暂不扣费 | 系统日志保留证据，在途预留保留至 TTL，不创建零费用成功单 |
 
 这里的 1 只是示例。系统从未按 1、128000、请求时长或 `max_tokens` 估算实扣。断开前收到多条有效累计输出时取最新值。明确的最终零能覆盖起始 1。不得把字段缺失解释为零。
 
-当前代码没有明确授权把取消后新增的全部消耗计入用户账单，也没有证据能把断开后到达的累计差额按生成时刻拆分。程序沿用原有部分用量入账规则，冻结断开前已确认的计数。后续用量仅作为对账证据，如果最终输出更低，则下调可收输出。没有自动补差、改历史余额、重放模型或历史账单回填。已知上游 Token、本站按原价和倍率计算的成本、供应商最终扣款、本站用户账单和钱包实际扣款需分别核实。原成本统计仍按账单口径，待核对记录会低估可能的采购成本。
+续读完成后只向原计费流程提交一份用量，包含已确认的输入、输出和缓存计数。最终累计量已经包含断开前的部分。例如起始输出 1、最终累计 128000，账单输出为 128000。系统按原有价格、倍率、优惠及余额或订阅规则结算一次。超时、上游报错、计数非法或缺少结束证据时，只用断开前已确认的部分，保留异常标记。
+
+旧版 `v1.0.0` 的续读差额仅用于对账。升级不会重算旧记录或追扣历史余额。本站用户费用和供应商实际扣款仍需按各自的账单核实。
 
 ## 调用链与边界
 
@@ -120,13 +123,13 @@ docker compose -f docker-compose.yml -f compose.claude.yaml logs --since 15m sub
 | --- | --- |
 | `needs_review` | 未拿到最终用量或断开后出现差异等，优先用这个筛选 |
 | `any_disconnect` | 有下游断开原因，含写失败和超时 |
-| `recovered` | 续读后确认最终量，金额差异可能仍待核对 |
+| `recovered` | 续读确认了最终用量。自 v1.0.1 起正常结算时不标记待核对，旧账单按原记录展示 |
 | `disconnected` | 断开时已确认最终量 |
 | `partial` | 断连或收到终止帧，但用量不完整，超时另列 |
 | `timeout` | 断开后的固定预算耗尽 |
 | `interrupted` | 上游提前结束、读错误、空闲超时或其他流异常，完整性看 final |
 
-没有审计对象的行包括正常完整请求、历史记录和其他路径，不能仅凭缺少该字段判断历史请求是否完整。完全未知、断开前没有可扣计量、数据库写入失败的请求可能没有使用记录，请同时查系统日志。
+普通完整请求、历史记录和其他路径可能没有审计对象。若没有可信的最终用量且断开前也没有可计费的数量，或数据库写入失败，请同时查系统日志。
 
 在「运维监控 → 系统日志」按组件 `gateway.billing.audit`、本站 `request_id` 或 `client_request_id` 查询。按以下事件名搜索也可以。建议灰度期间使用 info 级别，检查日志队列丢弃量和写入失败数。日志采样、级别、保留时长、故障和进程硬退出均会影响可见性，日志不能代替结算凭据。
 
@@ -273,7 +276,7 @@ COREPACK_ENABLE_AUTO_PIN=0 pnpm exec vitest run --minWorkers=1 --maxWorkers=1 \
 | `service/gateway_anthropic_disconnect_test.go` | 可控时钟模拟 125/180 秒断开和 6/139/465/485 秒后到达的 128000，持续心跳、正文/Flush 失败、EOF、错误原因、同一时刻终止、工具前缀、超大帧和响应头等待 |
 | `service/gateway_anthropic_disconnect_billing_test.go` | 0.9/1.1/1.3 用户倍率、0.8 账号倍率、缓存、余额和订阅、重复任务、冲突及未知用量 |
 | `service/gateway_anthropic_drain_resources_test.go`、`repository/concurrency_anthropic_drain_test.go` | 租约丢失、关停、账号停用、续读容量、预留释放和失效成员不能重抢 |
-| `handler/gateway_anthropic_disconnect_drain_test.go` | 两端本地 HTTP 服务，真实客户端关闭连接，普通 Messages 调度、仓库 Transport、miniredis、计费队列和持久化替身。检查 POST 次数、写入、槽位、预留和 16493 输出的独立证据 |
+| `handler/gateway_anthropic_disconnect_drain_test.go` | 两端本地 HTTP 服务及真实客户端断连。验证响应头前取消、1 到 128000 的累计输出、超时回退、单次结算和预留清理 |
 | `handler/usage_observer_test.go`、`handler/admin/usage_handler_anthropic_stream_test.go` | 角色隔离、参数校验、列表与图表查询缓存 |
 | `repository/usage_log_anthropic_stream_test.go`、`usage_log_anthropic_stream_integration_test.go` | 筛选 SQL、历史空字段、采购快照和 PostgreSQL 实际读回 |
 | 使用记录、系统日志与设置页面相关测试 | 筛选、提示、状态联动、导出与系统日志。另运行既有语言键完整性测试 |
@@ -282,10 +285,10 @@ COREPACK_ENABLE_AUTO_PIN=0 pnpm exec vitest run --minWorkers=1 --maxWorkers=1 \
 
 ```sh
 go test -p 1 -tags integration -count=1 ./internal/repository \
-  -run 'Test(UsageLogAnthropicStreamSnapshotQueries|UsagePlatformHistoricalQuery|ProcurementSnapshotAllInsertPathsAndImmutability|UsageLogAnthropicStreamFilter|ApplyUsageSettlesOnceWithoutStaging|UsageBillingDeliveryCrashBeforeExecutionAndTwoWriters|UsageBillingDeliveryArchiveClaimNeverBackChargesHistory)'
+  -run 'Test(UsageLogAnthropicStreamSnapshotQueries|UsageLogAnthropicStreamRecoverySettlesOnce|UsagePlatformHistoricalQuery|ProcurementSnapshotAllInsertPathsAndImmutability|UsageLogAnthropicStreamFilter|ApplyUsageSettlesOnceWithoutStaging|UsageBillingDeliveryCrashBeforeExecutionAndTwoWriters|UsageBillingDeliveryArchiveClaimNeverBackChargesHistory)'
 ```
 
-### 断连续读与计费保护的本地验证结果
+### 历史验证结果（v1.0.0 及之前的计费规则）
 
 2026 年 12 月 13 日至 14 日，在二开版现有工作区执行。没有提交、推送、部署或修改任何历史账务。
 

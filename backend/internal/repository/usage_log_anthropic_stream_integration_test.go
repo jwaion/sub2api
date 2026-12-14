@@ -26,10 +26,13 @@ func TestUsageLogAnthropicStreamSnapshotQueries(t *testing.T) {
 		Usage: service.ClaudeUsage{InputTokens: 2, OutputTokens: 1, CacheReadInputTokens: 85240}}
 	final := initial
 	final.Final, final.DeltaOutput, final.Usage.OutputTokens = true, true, 16493
+	settled := final
+	settled.Usage.OutputTokens = 128000
 	for id, audit := range map[string]*service.AnthropicStreamAudit{
 		"historical":   nil,
 		"normal":       nil,
-		"recovered":    {Status: "recovered", NeedsReview: true, DisconnectReason: "client_context", BeforeDisconnect: &initial, Observed: final},
+		"legacy":       {Status: "recovered", NeedsReview: true, DisconnectReason: "client_context", BeforeDisconnect: &initial, Observed: final},
+		"settled":      {Status: "recovered", DisconnectReason: "client_context", BeforeDisconnect: &initial, Observed: settled},
 		"timeout":      {Status: "timeout", NeedsReview: true, DisconnectReason: "client_context", BeforeDisconnect: &initial, Observed: initial},
 		"partial":      {Status: "partial", NeedsReview: true, Observed: initial},
 		"disconnected": {Status: "disconnected", DisconnectReason: "flush_failed", BeforeDisconnect: &final, Observed: final},
@@ -46,10 +49,13 @@ func TestUsageLogAnthropicStreamSnapshotQueries(t *testing.T) {
 		if id == "normal" || id == "disconnected" {
 			log.OutputTokens = 16493
 		}
+		if id == "settled" {
+			log.OutputTokens = 128000
+		}
 		_, err := repo.Create(ctx, log)
 		require.NoError(t, err)
 	}
-	for status, count := range map[string]int64{"": 7, "any_disconnect": 3, "needs_review": 4, "timeout": 1, "recovered": 1} {
+	for status, count := range map[string]int64{"": 8, "any_disconnect": 4, "needs_review": 4, "timeout": 1, "recovered": 2} {
 		t.Run(status, func(t *testing.T) {
 			filters := UsageLogFilters{UserID: user.ID, Platform: service.PlatformAnthropic, AnthropicStreamStatus: status, StartTime: &start, EndTime: &end}
 			rows, page, err := repo.ListWithFilters(ctx, pagination.PaginationParams{Page: 1, PageSize: 10}, filters)
@@ -57,14 +63,29 @@ func TestUsageLogAnthropicStreamSnapshotQueries(t *testing.T) {
 			require.Equal(t, count, page.Total)
 			require.Len(t, rows, int(count))
 			if status == "recovered" {
-				require.Equal(t, 1, rows[0].OutputTokens)
-				require.NotNil(t, rows[0].ProcurementCostSnapshot)
-				require.NotNil(t, rows[0].ProcurementCostSnapshot.AnthropicStream)
-				require.Equal(t, final, rows[0].ProcurementCostSnapshot.AnthropicStream.Observed)
+				for _, row := range rows {
+					require.NotNil(t, row.ProcurementCostSnapshot)
+					audit := row.ProcurementCostSnapshot.AnthropicStream
+					require.NotNil(t, audit)
+					require.Equal(t, &initial, audit.BeforeDisconnect)
+					if row.RequestID == "stream-query-legacy" {
+						require.True(t, audit.NeedsReview)
+						require.Equal(t, 1, row.OutputTokens)
+						require.Equal(t, final, audit.Observed)
+					} else {
+						require.Equal(t, "stream-query-settled", row.RequestID)
+						require.False(t, audit.NeedsReview)
+						require.Equal(t, 128000, row.OutputTokens)
+						require.Equal(t, settled, audit.Observed)
+					}
+				}
 			}
 			stats, err := repo.GetStatsWithFilters(ctx, filters)
 			require.NoError(t, err)
 			require.Equal(t, count, stats.TotalRequests)
+			if status == "recovered" {
+				require.Equal(t, int64(128001), stats.TotalOutputTokens, "sum the original bills without repricing historical snapshots")
+			}
 			trend, err := repo.GetUsageTrendWithUsageFilters(ctx, start, end, "day", filters)
 			require.NoError(t, err)
 			require.Len(t, trend, 1)
@@ -79,4 +100,41 @@ func TestUsageLogAnthropicStreamSnapshotQueries(t *testing.T) {
 			require.Equal(t, count, groups[0].Requests)
 		})
 	}
+}
+
+func TestUsageLogAnthropicStreamRecoverySettlesOnce(t *testing.T) {
+	ctx := t.Context()
+	repo, cmd, usage, _ := durableBillingFixture(t)
+	const output = 128000
+	const price = output * 15e-6
+	const charge = price * 1.1
+	cmd.OutputTokens, cmd.BalanceCost, cmd.APIKeyQuotaCost = output, charge, charge
+	usage.Stream, usage.Platform = true, service.PlatformAnthropic
+	usage.InputTokens, usage.OutputTokens = 0, output
+	usage.OutputCost, usage.TotalCost, usage.RateMultiplier, usage.ActualCost = price, price, 1.1, charge
+	before := service.AnthropicStreamSnapshot{Any: true, InputKnown: true, OutputKnown: true, Usage: service.ClaudeUsage{OutputTokens: 1}}
+	final := before
+	final.Final, final.DeltaOutput, final.Usage.OutputTokens = true, true, output
+	usage.ProcurementCostSnapshot = &service.ProcurementCostSnapshot{Version: 2, Basis: "account_usage", AnthropicStream: &service.AnthropicStreamAudit{
+		Status: "recovered", DisconnectReason: "client_context", EndReason: "final_usage", BeforeDisconnect: &before, Observed: final,
+	}}
+	first, err := repo.ApplyUsage(ctx, &cmd, &usage)
+	require.NoError(t, err)
+	require.True(t, first.Settled && first.Result.Applied)
+	replay, err := repo.ApplyUsage(ctx, &cmd, &usage)
+	require.NoError(t, err)
+	require.True(t, replay.Settled)
+	require.False(t, replay.Result.Applied)
+	require.Equal(t, output, replay.Event.Usage.OutputTokens)
+	require.Equal(t, charge, replay.Event.Usage.ActualCost)
+	require.Equal(t, usage.ProcurementCostSnapshot, replay.Event.Usage.ProcurementCostSnapshot)
+
+	var balance, quota float64
+	var logs int
+	require.NoError(t, repo.db.QueryRowContext(ctx, "SELECT balance FROM users WHERE id=$1", cmd.UserID).Scan(&balance))
+	require.NoError(t, repo.db.QueryRowContext(ctx, "SELECT quota_used FROM api_keys WHERE id=$1", cmd.APIKeyID).Scan(&quota))
+	require.NoError(t, repo.db.QueryRowContext(ctx, "SELECT count(*) FROM usage_logs WHERE request_id=$1 AND api_key_id=$2", cmd.RequestID, cmd.APIKeyID).Scan(&logs))
+	require.Equal(t, 100-charge, balance)
+	require.Equal(t, charge, quota)
+	require.Equal(t, 1, logs)
 }

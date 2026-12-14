@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
@@ -18,6 +19,29 @@ import (
 // It rejects conflicting fingerprints and counts monetary applications separately
 // from attempts. PostgreSQL's transaction boundary is tested in repository.
 func TestAnthropicDisconnectBillingDurable(t *testing.T) {
+	// Drive a real disconnect through the forwarding path. A cumulative final
+	// count replaces both the initial token and intermediate delta.
+	var recovered *ForwardResult
+	synctest.Test(t, func(t *testing.T) {
+		st := startDrainTest(t, 610, 0, 0, "")
+		st.send(t, drainStart)
+		st.disconnect()
+		synctest.Wait()
+		st.send(t, "data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":100}}\n\n")
+		time.Sleep(483 * time.Second)
+		st.send(t, drainFinal)
+		st.finish(t)
+		resp := &http.Response{Header: http.Header{
+			"X-Request-Id":        {"vendor-trace"},
+			ProviderUsageIDHeader: {"provider-usage-id"},
+		}}
+		recovered = partialStreamUsageResult(nil, resp, st.r, "claude-sonnet-4", "claude-sonnet-4", time.Now(), st.err)
+	})
+	require.NotNil(t, recovered)
+	require.False(t, recovered.UsageUnavailable)
+	require.True(t, recovered.ClientDisconnect)
+	require.Equal(t, 128000, recovered.Usage.OutputTokens)
+
 	for _, rate := range []float64{0.9, 1.1, 1.3} {
 		for _, subscription := range []bool{false, true} {
 			t.Run(fmt.Sprintf("rate=%.1f/subscription=%t", rate, subscription), func(t *testing.T) {
@@ -57,21 +81,9 @@ func TestAnthropicDisconnectBillingDurable(t *testing.T) {
 
 				ctx, cancel := context.WithCancel(context.WithValue(t.Context(), ctxkey.ClientRequestID, "disconnect-test"))
 				cancel()
-				var meter anthropicStreamMeter
-				meter.observe("message_start", `{"type":"message_start","message":{"usage":{"input_tokens":2,"output_tokens":1,"cache_read_input_tokens":85240,"cache_creation_input_tokens":50,"cache_creation":{"ephemeral_5m_input_tokens":20,"ephemeral_1h_input_tokens":30}}}}`)
-				before := meter.snapshot()
-				meter.observe("message_delta", `{"type":"message_delta","usage":{"output_tokens":100}}`)
-				meter.observe("message_delta", `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":16493}}`)
-				after := meter.snapshot()
-				require.True(t, after.Final)
 				for range 2 {
-					input.Result = &ForwardResult{
-						RequestID: "vendor-trace", UpstreamHeaders: http.Header{ProviderUsageIDHeader: {"provider-usage-id"}},
-						Model: "claude-sonnet-4", Stream: true, ClientDisconnect: true, Usage: before.Usage,
-						AnthropicStream: &AnthropicStreamAudit{
-							Status: "recovered", NeedsReview: true, BeforeDisconnect: &before, Observed: after,
-						},
-					}
+					result := *recovered
+					input.Result = &result
 					require.NoError(t, svc.RecordUsage(ctx, input))
 				}
 
@@ -85,16 +97,18 @@ func TestAnthropicDisconnectBillingDurable(t *testing.T) {
 				require.Equal(t, "client:disconnect-test", cmd.RequestID)
 				require.NotNil(t, usage.UpstreamRequestID)
 				require.Equal(t, "provider-usage-id", *usage.UpstreamRequestID)
-				require.Equal(t, 1, cmd.OutputTokens)
-				require.Equal(t, 1, usage.OutputTokens)
-				require.Equal(t, 20, usage.CacheCreation5mTokens)
-				require.Equal(t, 30, usage.CacheCreation1hTokens)
+				require.Equal(t, 128000, cmd.OutputTokens)
+				require.Equal(t, 128000, usage.OutputTokens)
+				require.Equal(t, 30, usage.CacheCreation5mTokens)
+				require.Equal(t, 20, usage.CacheCreation1hTokens)
 				require.Equal(t, rate, usage.RateMultiplier)
 				require.Equal(t, &accountRate, usage.AccountRateMultiplier)
 				const read = 85240 * 0.3e-6
-				const create = 20*3.75e-6 + 30*6e-6
-				const base = 2*3e-6 + 15e-6 + read + create
+				const create = 30*3.75e-6 + 20*6e-6
+				const output = 128000 * 15e-6
+				const base = 2*3e-6 + output + read + create
 				charge := QuantizeUsageBillingAmount(base * rate)
+				require.InDelta(t, output, usage.OutputCost, 1e-12)
 				require.InDelta(t, read, usage.CacheReadCost, 1e-12)
 				require.InDelta(t, create, usage.CacheCreationCost, 1e-12)
 				require.InDelta(t, base, usage.TotalCost, 1e-12)
@@ -123,12 +137,15 @@ func TestAnthropicDisconnectBillingDurable(t *testing.T) {
 				require.NotNil(t, audit)
 				require.NotNil(t, audit.BeforeDisconnect)
 				require.Equal(t, 1, audit.BeforeDisconnect.Usage.OutputTokens)
-				require.Equal(t, 16493, audit.Observed.Usage.OutputTokens)
+				require.Equal(t, "recovered", audit.Status)
+				require.Equal(t, 128000, audit.Observed.Usage.OutputTokens)
 				require.True(t, audit.Observed.Final)
-				require.True(t, audit.NeedsReview)
+				require.False(t, audit.NeedsReview)
 
-				// A replay cannot turn recovered evidence into a larger charge.
-				input.Result.Usage = after.Usage
+				// Neither the original partial amount nor a delta can be billed again.
+				input.Result.Usage = audit.BeforeDisconnect.Usage
+				require.ErrorIs(t, svc.RecordUsage(ctx, input), ErrUsageBillingRequestConflict)
+				input.Result.Usage.OutputTokens = 128000 - 1
 				require.ErrorIs(t, svc.RecordUsage(ctx, input), ErrUsageBillingRequestConflict)
 				require.Equal(t, 1, repo.applications)
 			})

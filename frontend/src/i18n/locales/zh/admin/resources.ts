@@ -551,7 +551,8 @@ export default {
         requestFilter: '账单请求 ID（仅明细）',
         cleanupUnavailable: '清理记录前请重置流式计量和请求 ID 筛选。',
         costNote: '账号费用为本站估算，实际采购成本需与上游账单核对。',
-        note: '上游观测值用于对账。请以账单中的数量和金额确认本站计费。'
+        finalBillingNote: '本次请求按上游确认的最终累计用量计费一次。',
+        note: '上游观测值与账单用量可能不同。本站计费以账单中的数量和金额为准。'
       },
 
       title: '使用记录',

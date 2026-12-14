@@ -1361,8 +1361,6 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 				before = *drain.held
 			}
 		}
-		// The charge is frozen here. Only the audit meter changes while draining.
-		*usage = before.Usage
 		a := streamAuditIDs(account, resp.Header)
 		a.BeforeDisconnect = &before
 		a.DisconnectedAt = &at
@@ -1389,10 +1387,9 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 		if drain != nil && drain.held != nil && !observed.Any {
 			observed = before
 		}
-		if observed.Final && observed.Usage.OutputTokens < usage.OutputTokens {
-			usage.OutputTokens = observed.Usage.OutputTokens
-		}
 		a.finish(ctx, account.ID, originalModel, observed, endReason, draining)
+		// Select one set of counters before the existing idempotent billing path.
+		*usage = a.billableSnapshot().Usage
 		r.audit = a
 		return r, disconnectErr
 	}

@@ -1054,23 +1054,27 @@ describe('admin UsageView Excel export', () => {
 	})
 
 	it('exports stream reconciliation without replacing the billed count or converting unknown output to zero', async () => {
-		const row = (known: boolean, output: number) => ({
-			output_tokens: 1,
+		const row = (known: boolean, output: number, billed = 1, needsReview = true) => ({
+			output_tokens: billed,
 			procurement_cost_snapshot: { anthropic_stream: {
-				status: 'recovered', needs_review: true, drain_ms: 6000,
+				status: known ? 'recovered' : 'partial', needs_review: needsReview, drain_ms: 6000,
 				before_disconnect: { output_known: true, usage: { output_tokens: 1 } },
 				observed: { output_known: known, final: known, usage: { output_tokens: output } },
 			} },
 		})
-		exportList.mockResolvedValueOnce({ items: [row(true, 16493), row(true, 0), row(false, 0)], total: 3 })
+		exportList.mockResolvedValueOnce({
+			items: [row(true, 16493), row(true, 0), row(false, 0), row(true, 128000, 128000, false)],
+			total: 4,
+		})
 		const wrapper = mountRouteFilteredUsageView()
 		vi.advanceTimersByTime(120)
 		await flushPromises()
 		await (wrapper.vm as any).exportToExcel()
 		const headers = aoaToSheet.mock.calls[0][0][0]
 		const rows: Array<Array<string | number>> = sheetAddAoa.mock.calls[0][1]
-		expect(rows.map(r => r[headers.indexOf('admin.usage.outputTokens')])).toEqual([1, 1, 1])
-		expect(rows.map(r => r[headers.indexOf('admin.usage.streamAudit.outputObserved')])).toEqual([16493, 0, ''])
+		expect(rows.map(r => r[headers.indexOf('admin.usage.outputTokens')])).toEqual([1, 1, 1, 128000])
+		expect(rows.map(r => r[headers.indexOf('admin.usage.streamAudit.outputObserved')])).toEqual([16493, 0, '', 128000])
+		expect(rows.map(r => r[headers.indexOf('admin.usage.streamAudit.needs_review')])).toEqual(['Yes', 'Yes', 'Yes', 'No'])
 		wrapper.unmount()
 	})
 

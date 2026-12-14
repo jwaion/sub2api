@@ -60,6 +60,7 @@ func TestMessagesAnthropicDisconnectDrainHTTP(t *testing.T) {
 	}{
 		{"normal", 5, 1.3},
 		{"recovered", 5, 0.9},
+		{"before_headers", 5, 1.1},
 		{"admin_enabled", 5, 1.3},
 		{"admin_disabled", 0, 1.3},
 		{"disabled", 0, 1.1},
@@ -74,11 +75,14 @@ func TestMessagesAnthropicDisconnectDrainHTTP(t *testing.T) {
 				keyID     = 8242
 				userID    = 8243
 				initial   = "event: message_start\n" + `data: {"type":"message_start","message":{"id":"msg_test","type":"message","role":"assistant","content":[],"usage":{"input_tokens":2,"output_tokens":1,"cache_read_input_tokens":85240,"cache_creation_input_tokens":5,"cache_creation":{"ephemeral_5m_input_tokens":2,"ephemeral_1h_input_tokens":3}}}}` + "\n\n"
-				final     = "event: content_block_delta\n" + `data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"test"}}` + "\n\n" +
-					"event: message_delta\n" + `data: {"type":"message_delta","usage":{"output_tokens":123}}` + "\n\n" +
-					"event: message_delta\n" + `data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":16493}}` + "\n\n"
-				stop = "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+				partial   = "event: content_block_delta\n" + `data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"test"}}` + "\n\n" +
+					"event: message_delta\n" + `data: {"type":"message_delta","usage":{"output_tokens":123}}` + "\n\n"
+				final    = partial + "event: message_delta\n" + `data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":16493}}` + "\n\n"
+				maxFinal = partial + "event: message_delta\n" + `data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":128000}}` + "\n\n"
+				stop     = "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
 			)
+			clientCtx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
 			var posts atomic.Int32
 			sendFinal := make(chan struct{})
 			providerDone := make(chan struct{})
@@ -93,6 +97,18 @@ func TestMessagesAnthropicDisconnectDrainHTTP(t *testing.T) {
 				_, _ = io.Copy(io.Discard, r.Body)
 				if r.Method != http.MethodPost || r.URL.Path != "/v1/messages" || r.Header.Get("X-Api-Key") != "test-key" {
 					t.Error("unexpected upstream route or authentication")
+				}
+				if tc.name == "before_headers" {
+					// The upstream has accepted the POST but has not yet sent
+					// any headers or counters when the caller closes its socket.
+					cancel()
+					select {
+					case <-sendFinal:
+					case <-r.Context().Done():
+						return
+					case <-abort:
+						return
+					}
 				}
 				w.Header().Set("Content-Type", "text/event-stream")
 				w.Header().Set("X-Request-ID", "vendor-trace")
@@ -109,11 +125,17 @@ func TestMessagesAnthropicDisconnectDrainHTTP(t *testing.T) {
 				}
 				select {
 				case <-sendFinal:
-					if tc.name == "unknown" {
+					switch tc.name {
+					case "unknown":
 						_, _ = io.WriteString(w, stop)
 						return
+					case "admin_enabled":
+						_, _ = io.WriteString(w, maxFinal)
+					case "timeout":
+						_, _ = io.WriteString(w, partial)
+					default:
+						_, _ = io.WriteString(w, final)
 					}
-					_, _ = io.WriteString(w, final)
 					w.(http.Flusher).Flush()
 					// Keep the connection open without message_stop. A confirmed
 					// terminal delta must end the drain on its own.
@@ -227,25 +249,29 @@ func TestMessagesAnthropicDisconnectDrainHTTP(t *testing.T) {
 			}))
 			defer gateway.Close()
 			defer close(abort)
-			clientCtx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
-			defer cancel()
 			req, err := http.NewRequestWithContext(clientCtx, http.MethodPost, gateway.URL+"/v1/messages", strings.NewReader(`{"model":"claude-sonnet-4-5","stream":true,"max_tokens":128000,"messages":[{"role":"user","content":"fixture"}]}`))
 			require.NoError(t, err)
 			req.Header.Set("Content-Type", "application/json")
 			res, err := gateway.Client().Do(req)
-			require.NoError(t, err)
-			defer func() { _ = res.Body.Close() }()
-			reader := bufio.NewReader(res.Body)
-			first, err := reader.ReadString('\n')
-			require.NoError(t, err, first)
-			require.Equal(t, "event: message_start\n", first)
-			if tc.name == "normal" {
-				body, err := io.ReadAll(reader)
-				require.NoError(t, err)
-				require.Contains(t, string(body), "event: message_stop")
+			if tc.name == "before_headers" {
+				require.ErrorIs(t, err, context.Canceled)
 			} else {
-				cancel()
-				require.NoError(t, res.Body.Close())
+				require.NoError(t, err)
+				defer func() { _ = res.Body.Close() }()
+				reader := bufio.NewReader(res.Body)
+				first, err := reader.ReadString('\n')
+				require.NoError(t, err, first)
+				require.Equal(t, "event: message_start\n", first)
+				if tc.name == "normal" {
+					body, err := io.ReadAll(reader)
+					require.NoError(t, err)
+					require.Contains(t, string(body), "event: message_stop")
+				} else {
+					cancel()
+					require.NoError(t, res.Body.Close())
+				}
+			}
+			if tc.name != "normal" {
 				select {
 				case <-disconnected:
 				case <-time.After(2 * time.Second):
@@ -255,7 +281,7 @@ func TestMessagesAnthropicDisconnectDrainHTTP(t *testing.T) {
 					checkSlots(1)
 					require.Equal(t, 1, balances.count(), "reservation must outlive the client")
 					switch tc.name {
-					case "recovered", "admin_enabled", "unknown":
+					case "recovered", "before_headers", "admin_enabled", "unknown", "timeout":
 						close(sendFinal)
 					case "shutdown":
 						shutdown()
@@ -319,27 +345,41 @@ func TestMessagesAnthropicDisconnectDrainHTTP(t *testing.T) {
 				return
 			}
 			require.Nil(t, row.FirstTokenMs)
-			require.Equal(t, 1, row.OutputTokens, "post-disconnect generation is not authorized for automatic charging")
 			require.NotNil(t, row.ProcurementCostSnapshot)
 			audit := row.ProcurementCostSnapshot.AnthropicStream
 			require.NotNil(t, audit)
-			require.True(t, audit.NeedsReview)
 			require.NotNil(t, audit.BeforeDisconnect)
 			require.NotNil(t, audit.DisconnectedAt)
 			require.Equal(t, "client_context", audit.DisconnectReason)
 			require.Equal(t, "vendor-trace", audit.UpstreamRequestID)
 			require.Equal(t, "upstream-usage", audit.UpstreamUsageID)
-			require.Equal(t, 1, audit.BeforeDisconnect.Usage.OutputTokens)
+			if tc.name == "before_headers" {
+				require.False(t, audit.BeforeDisconnect.Any)
+			} else {
+				require.Equal(t, 1, audit.BeforeDisconnect.Usage.OutputTokens)
+			}
 			require.Equal(t, 85240, audit.Observed.Usage.CacheReadInputTokens)
-			recovered := tc.name == "recovered" || tc.name == "admin_enabled"
+			recovered := tc.name == "recovered" || tc.name == "admin_enabled" || tc.name == "before_headers"
 			require.Equal(t, recovered, audit.Observed.Final)
+			require.Equal(t, !recovered, audit.NeedsReview)
 			if recovered {
 				require.Equal(t, "recovered", audit.Status)
 				require.Equal(t, "final_usage", audit.EndReason)
-				require.Equal(t, 16493, audit.Observed.Usage.OutputTokens)
+				expected := 16493
+				if tc.name == "admin_enabled" {
+					expected = 128000
+				}
+				require.Equal(t, expected, audit.Observed.Usage.OutputTokens)
+				require.Equal(t, expected, row.OutputTokens, "charge the final cumulative count exactly once")
+				require.InDelta(t, float64(expected)*15e-6, row.OutputCost, 1e-12)
 				return
 			}
-			require.Equal(t, 1, audit.Observed.Usage.OutputTokens)
+			require.Equal(t, 1, row.OutputTokens, "without final usage, keep the confirmed pre-disconnect charge")
+			if tc.name == "timeout" {
+				require.Equal(t, 123, audit.Observed.Usage.OutputTokens, "unconfirmed post-disconnect usage is retained only for audit")
+			} else {
+				require.Equal(t, 1, audit.Observed.Usage.OutputTokens)
+			}
 			switch tc.name {
 			case "disabled", "admin_disabled":
 				require.Equal(t, "partial", audit.Status)

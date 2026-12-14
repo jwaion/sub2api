@@ -1356,7 +1356,7 @@ export default {
         title: 'Claude stream drain after disconnect',
         description: 'Read final upstream usage after the client disconnects. Applies only to streaming Claude Messages requests on Anthropic API key accounts with automatic passthrough off.',
         enabled: 'Continue reading after disconnect',
-        costHint: 'The upstream may continue generating and charging during this time. Additional usage is flagged for review and is not automatically charged to the user.',
+        costHint: 'The upstream may keep generating after a disconnect. Once final usage is confirmed, the system automatically bills the user once for the cumulative total, including usage after disconnect. If the wait times out or final usage is unavailable, only usage confirmed before disconnect counts. Past bills stay unchanged.',
         seconds: 'Maximum wait (seconds)',
         secondsHint: 'The timer starts at disconnect. Heartbeats and new data do not extend it. Start with 180 seconds.',
         invalidSeconds: 'Enter a whole number from 1 to 900.',
