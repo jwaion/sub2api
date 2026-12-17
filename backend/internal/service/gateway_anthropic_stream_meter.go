@@ -114,7 +114,68 @@ func (m *anthropicStreamMeter) counter(value gjson.Result) (int, bool) {
 	return n, true
 }
 
+// The drain reads raw frames after the live relay has stopped. Keep the same
+// authoritative iteration snapshot for pricing and expose its aggregate to
+// the audit log. RecordUsage consumes the preserved per-step counters only once.
+func (m *anthropicStreamMeter) mergeCompaction(u gjson.Result) bool {
+	s := &m.observed
+	usage := s.Usage
+	iterations := m.field(u, "iterations")
+	if !iterations.Exists() {
+		return usage.compaction != nil
+	}
+	snapshot, valid := usage.observeCompactionUsage(u)
+	if !snapshot {
+		return usage.compaction != nil
+	}
+	// An omitted top-level counter is not an explicit zero. Never combine
+	// a pre-compaction message_start with a different pricing step.
+	if !valid || !m.validCompactionCounters(u) {
+		s.Invalid = true
+		return true
+	}
+	iterations.ForEach(func(_, step gjson.Result) bool {
+		if m.field(step, "type").String() == "compaction" && !m.validCompactionCounters(step) {
+			s.Invalid = true
+		}
+		return !s.Invalid
+	})
+	if s.Invalid {
+		return true
+	}
+	totals := usage.compactionBillingTotals()
+	usage.setBillingTokenBuckets(totals)
+	*s = AnthropicStreamSnapshot{
+		Usage: usage, Any: true, InputKnown: true, OutputKnown: true, DeltaOutput: true,
+		CacheReadKnown:       totals.CacheReadTokens != 0 || u.Get("cache_read_input_tokens").Exists(),
+		CacheCreationKnown:   totals.CacheCreationTokens != 0 || u.Get("cache_creation_input_tokens").Exists(),
+		CacheCreation5mKnown: totals.CacheCreation5mTokens != 0 || u.Get("cache_creation.ephemeral_5m_input_tokens").Exists(),
+		CacheCreation1hKnown: totals.CacheCreation1hTokens != 0 || u.Get("cache_creation.ephemeral_1h_input_tokens").Exists(),
+	}
+	m.terminal = m.stopReason
+	return true
+}
+
+// Use the ordinary meter's duplicate-field and integer checks even when
+// an iteration snapshot replaces the previous buckets.
+func (m *anthropicStreamMeter) validCompactionCounters(node gjson.Result) bool {
+	_, input := m.counter(m.field(node, "input_tokens"))
+	_, output := m.counter(m.field(node, "output_tokens"))
+	m.counter(m.field(node, "cache_read_input_tokens"))
+	total, known := m.counter(m.field(node, "cache_creation_input_tokens"))
+	cache := m.field(node, "cache_creation")
+	five, hasFive := m.counter(m.field(cache, "ephemeral_5m_input_tokens"))
+	hour, hasHour := m.counter(m.field(cache, "ephemeral_1h_input_tokens"))
+	if known && hasFive && hasHour && five+hour != total {
+		return false
+	}
+	return input && output && !m.observed.Invalid
+}
+
 func (m *anthropicStreamMeter) merge(kind string, u gjson.Result) {
+	if kind == "message_delta" && m.mergeCompaction(u) {
+		return
+	}
 	s := &m.observed
 	var p sseUsagePatch
 	p.inputTokens, p.hasInputTokens = m.counter(m.field(u, "input_tokens"))

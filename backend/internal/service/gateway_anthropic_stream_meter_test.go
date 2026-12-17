@@ -183,3 +183,19 @@ func TestAnthropicStreamMeterSkipsContentAndHeartbeat(t *testing.T) {
 	require.NotContains(t, string(raw), "fixture content")
 	require.Contains(t, string(raw), `"output_known":false`)
 }
+
+func TestAnthropicStreamMeterCompactionReplacement(t *testing.T) {
+	var m anthropicStreamMeter
+	m.observe("", meterMessageStart)
+	m.observe("", `{"type":"message_delta","usage":{"input_tokens":7,"output_tokens":5,"iterations":[{"type":"compaction","input_tokens":12,"output_tokens":11}]}}`)
+	before := m.snapshot()
+	require.Equal(t, 16, before.Usage.OutputTokens)
+	m.observe("", `{"type":"message_delta","usage":{"input_tokens":0,"output_tokens":0,"iterations":[{"type":"compaction","input_tokens":100,"output_tokens":3,"cache_creation_input_tokens":11,"cache_creation":{"ephemeral_5m_input_tokens":4,"ephemeral_1h_input_tokens":7}}]}}`)
+	m.observe("", `{"type":"message_delta","usage":{"output_tokens":88}}`)
+	m.observe("", `{"type":"message_stop"}`)
+	got := m.snapshot()
+	require.True(t, got.Final)
+	require.Equal(t, 16, before.Usage.compactionBillingTotals().OutputTokens)
+	require.Equal(t, 3, got.Usage.OutputTokens)
+	require.Equal(t, UsageTokens{InputTokens: 100, OutputTokens: 3, CacheCreationTokens: 11, CacheCreation5mTokens: 4, CacheCreation1hTokens: 7}, got.Usage.compactionBillingTotals())
+}

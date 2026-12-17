@@ -542,3 +542,40 @@ func TestAnthropicDisconnectFirstTokenRequiresContent(t *testing.T) {
 		require.Equal(t, 128000, st.r.usage.OutputTokens)
 	})
 }
+
+func TestAnthropicDisconnectCompaction(t *testing.T) {
+	const frame = `data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":317,"output_tokens":61,"iterations":[{"type":"compaction","input_tokens":112255,"output_tokens":240},{"type":"message","input_tokens":317,"output_tokens":61}]}}` + "\n\n"
+	for _, tc := range []struct {
+		name, final string
+		want        int
+	}{
+		{"recovered", frame, 301},
+		{"invalid", strings.Replace(frame, `"output_tokens":240`, `"output_tokens":-1`, 1), 1},
+		{"ambiguous", strings.Replace(frame, `"output_tokens":240`, `"output_tokens":240,"output_tokens":80`, 1), 1},
+		{"incomplete", strings.Replace(frame, `"stop_reason":"end_turn"`, `"stop_reason":null`, 1), 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				st := startDrainTest(t, 5, 0, 0, "")
+				st.send(t, drainStart)
+				st.disconnect()
+				synctest.Wait()
+				st.send(t, tc.final)
+				a := st.finish(t)
+				require.Equal(t, 1, a.BeforeDisconnect.Usage.OutputTokens)
+				totals := st.r.usage.compactionBillingTotals()
+				require.Equal(t, tc.want, totals.OutputTokens)
+				if tc.want == 1 {
+					require.True(t, a.NeedsReview)
+					require.Equal(t, "timeout", a.Status)
+					require.Equal(t, 85240, totals.CacheReadTokens)
+					return
+				}
+				require.Equal(t, "recovered", a.Status)
+				require.Equal(t, 301, a.Observed.Usage.OutputTokens)
+				require.Equal(t, UsageTokens{InputTokens: 112572, OutputTokens: 301}, totals)
+				require.Len(t, st.r.usage.compactionBillingSteps(), 2)
+			})
+		})
+	}
+}

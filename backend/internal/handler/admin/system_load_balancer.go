@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -82,11 +83,65 @@ func proxyLoadBalancer(c *gin.Context, path string) {
 	c.Data(res.StatusCode, "application/json", data)
 }
 
-// Prevent the legacy single-process installer from racing the site controller.
+// Prevent the legacy single-process installer from racing the site controller
+// only when traffic is actually split across nodes. A single enrolled node, or
+// routing disabled (no traffic splitting), has nothing to race, so the direct
+// updater stays available. If the controller state cannot be read, fail closed.
 func requireStandaloneUpdater(c *gin.Context) bool {
-	if os.Getenv("SUB2API_LB_SOCKET") != "" {
+	socket := os.Getenv("SUB2API_LB_SOCKET")
+	if socket == "" {
+		return true
+	}
+	if loadBalancerSplitsTraffic(c.Request.Context(), socket) {
 		response.Error(c, http.StatusConflict, "Use the load balancer panel for this managed site")
 		return false
 	}
 	return true
+}
+
+func loadBalancerSplitsTraffic(ctx context.Context, socket string) bool {
+	if !filepath.IsAbs(socket) {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://controller/state", nil)
+	if err != nil {
+		return true
+	}
+	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "unix", socket)
+	}}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := client.Do(req)
+	if err != nil {
+		return true
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		return true
+	}
+	var state struct {
+		RoutingEnabled *bool `json:"routing_enabled"`
+		Configured     bool  `json:"configured"`
+		Nodes          []struct {
+			ID string `json:"id"`
+		} `json:"nodes"`
+	}
+	// An incomplete controller response cannot authorize a direct update.
+	const maxState = 2 << 20
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxState+1))
+	if err != nil || len(body) > maxState || json.Unmarshal(body, &state) != nil || !state.Configured || len(state.Nodes) == 0 {
+		return true
+	}
+	for _, node := range state.Nodes {
+		if strings.TrimSpace(node.ID) == "" {
+			return true
+		}
+	}
+	if len(state.Nodes) == 1 {
+		return false
+	}
+	return state.RoutingEnabled == nil || *state.RoutingEnabled
 }
