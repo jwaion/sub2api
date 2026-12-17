@@ -523,3 +523,22 @@ func TestAnthropicDisconnectConnectedMetering(t *testing.T) {
 		})
 	}
 }
+
+func TestAnthropicDisconnectFirstTokenRequiresContent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := startDrainTest(t, 5, 0, 0, "")
+		synctest.Wait()
+		time.Sleep(100 * time.Millisecond)
+		st.send(t, drainStart)
+		time.Sleep(300 * time.Millisecond)
+		st.send(t, "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n")
+		st.disconnect()
+		synctest.Wait()
+		st.send(t, drainFinal)
+		audit := st.finish(t)
+		require.Equal(t, "recovered", audit.Status)
+		require.NotNil(t, st.r.firstTokenMs)
+		require.Equal(t, 400, *st.r.firstTokenMs)
+		require.Equal(t, 128000, st.r.usage.OutputTokens)
+	})
+}

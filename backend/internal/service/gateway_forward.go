@@ -171,6 +171,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 	if err := rejectGeminiAccountOnAnthropicChain(account); err != nil {
 		return nil, err
 	}
+	s.BindAnthropicRefusalSession(ctx, c, parsed.Body.Bytes())
 	if account.IsAnthropicPayloadPassthroughEnabled() {
 		// Authentication, group admission and moderation above still apply. Body
 		// preparation, model aliases and emulation belong only to compatibility mode.
@@ -523,8 +524,11 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 		ctx = context.WithValue(ctx, anthropicDrainKey{}, drain)
 	}
 	send := func(req *http.Request) (*http.Response, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if drain != nil {
-			if ctx.Err() != nil || c.Request.Context().Err() != nil {
+			if c.Request.Context().Err() != nil {
 				return nil, context.Canceled
 			}
 			if drain.upstream.Err() != nil {
@@ -534,6 +538,10 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 			// ordinary and fingerprinted clients. Preserve builder context values.
 			wire := apiKeyUpstreamContext{Context: drain.upstream, values: context.WithoutCancel(req.Context())}
 			req = req.WithContext(WithHTTPUpstreamRedirectsDisabled(wire))
+		} else if !reqStream && NonStreamDisconnectDrainFromContext(ctx) != nil {
+			upstreamCtx, release := detachStreamUpstreamContext(req.Context(), false)
+			defer release()
+			req = req.WithContext(upstreamCtx)
 		}
 		response, sendErr := s.httpUpstream.DoWithTLS(req, proxyURL, account.ID, account.Concurrency, tlsProfile)
 		if drain != nil && sendErr == nil && response != nil && response.StatusCode >= 300 && response.StatusCode < 400 {
@@ -581,11 +589,19 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 				UpstreamURL: safeUpstreamURL(upstreamReq.URL.String()),
 			})
 		}
+		if resp.StatusCode >= http.StatusBadRequest && ctx.Err() != nil && !reqStream {
+			_ = resp.Body.Close()
+			SetOpsUpstreamError(c, resp.StatusCode, "", "")
+			return nil, ctx.Err()
+		}
 		if isAnthropicRequestTooLarge(account, resp) {
 			return handleAnthropicRequestTooLarge(c, resp)
 		}
 		if s.interceptAnthropicContextRejection(c, account, resp) {
 			return nil, errGatewayContextRejection
+		}
+		if s.interceptAnthropicRefusalSessionBlocked(ctx, c, account, resp, body) {
+			return nil, ErrAnthropicRefusalSessionBlocked
 		}
 
 		if resp.StatusCode == http.StatusUnauthorized && !retriedRotatedToken &&
@@ -882,6 +898,9 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 	if s.interceptAnthropicContextRejection(c, account, resp) {
 		return nil, errGatewayContextRejection
 	}
+	if s.interceptAnthropicRefusalSessionBlocked(ctx, c, account, resp, body) {
+		return nil, ErrAnthropicRefusalSessionBlocked
+	}
 	if resp == nil || resp.Body == nil {
 		return nil, errors.New("upstream request failed: empty response")
 	}
@@ -962,8 +981,10 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 		}
 	}
 	if resp.StatusCode >= 400 {
-		// 可选：对部分 400 触发 failover（默认关闭以保持语义）
-		if resp.StatusCode == 400 && s.cfg != nil && s.cfg.Gateway.FailoverOn400 {
+		// 对部分 400 触发 failover：兼容性类 400 由 gateway.failover_on_400
+		// 开关控制（默认关闭以保持语义）；但上游号池无可用账号
+		// （"No available accounts"）是明确的账号级故障，无条件换号。
+		if resp.StatusCode == 400 {
 			respBody, readErr := s.readUpstreamErrorBody(resp)
 			if readErr != nil {
 				// ReadAll failed, fall back to normal error handling without consuming the stream
@@ -972,7 +993,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 			_ = resp.Body.Close()
 			resp.Body = io.NopCloser(bytes.NewReader(respBody))
 
-			if s.shouldFailoverOn400(respBody) {
+			if isNoAvailableAccountsBody(respBody) || (s.cfg != nil && s.cfg.Gateway.FailoverOn400 && s.shouldFailoverOn400(respBody)) {
 				upstreamMsg := strings.TrimSpace(extractUpstreamErrorMessage(respBody))
 				upstreamMsg = sanitizeUpstreamErrorMessage(upstreamMsg)
 				upstreamDetail := ""
@@ -996,7 +1017,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 					Detail:             upstreamDetail,
 				})
 
-				if s.cfg.Gateway.LogUpstreamErrorBody {
+				if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
 					logger.LegacyPrintf("service.gateway",
 						"Account %d: 400 error, attempting failover: %s",
 						account.ID,
