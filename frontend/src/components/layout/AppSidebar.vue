@@ -89,7 +89,7 @@
                     class="sidebar-link mb-0.5 py-1.5 text-sm"
                     :aria-current="activeChildPath === child.path ? 'page' : undefined"
                     :class="{ 'sidebar-link-active': activeChildPath === child.path }"
-                    :style="child.noticeId ? { paddingRight: '3.5rem' } : undefined"
+                    :style="child.noticeId ? { paddingRight: child.noticeId === NEW_FEATURE_NOTICES.globalPriceCatalog ? '1.75rem' : '3.5rem' } : undefined"
                     @click="handleMenuItemClick(child.path)"
                   >
                     <component :is="child.icon" class="h-4 w-4 flex-shrink-0" />
@@ -98,6 +98,7 @@
                   <NewFeatureBadge
                     v-if="child.noticeId"
                     :notice-id="child.noticeId"
+                    :compact="child.noticeId === NEW_FEATURE_NOTICES.globalPriceCatalog"
                     :user-id="authStore.user?.id"
                     class="absolute right-2 top-1/2 z-10 -translate-y-1/2"
                   />
@@ -131,6 +132,13 @@
             <NewFeatureBadge v-if="authStore.isAdmin && item.path === '/settings/mcp'" :notice-id="NEW_FEATURE_NOTICES.managementMCP" :user-id="authStore.user?.id" :compact="sidebarCollapsed" />
 <span v-if="navBadge(item)" class="sidebar-nav-badge" :class="{ 'sidebar-nav-badge-collapsed': sidebarCollapsed }" data-testid="sidebar-nav-badge">{{ sidebarCollapsed ? '' : navBadgeText(item) }}</span>
               </router-link>
+              <NewFeatureBadge
+                v-if="item.path === '/admin/announcements'"
+                :notice-id="NEW_FEATURE_NOTICES.announcementHeader"
+                :user-id="authStore.user?.id"
+                compact
+                :class="sidebarCollapsed ? 'absolute right-2 top-2 z-10' : 'absolute right-2 top-1/2 z-10 -translate-y-1/2'"
+              />
               <NewFeatureBadge
                 v-if="item.path === '/admin/settings' && !sidebarCollapsed"
                 :notice-id="NEW_FEATURE_NOTICES.protocolFeatureSwitches"
@@ -960,6 +968,7 @@ const adminNavItems = computed((): NavItem[] => {
       hideInSimpleMode: true,
       expandOnly: true,
       children: [
+        { path: '/admin/price-catalog', label: t('priceCatalog.title'), icon: PriceTagIcon, noticeId: NEW_FEATURE_NOTICES.globalPriceCatalog },
         { path: '/admin/channels/pricing', label: t('nav.channelPricing'), icon: PriceTagIcon },
         { path: '/admin/channels/monitor', label: t('nav.channelMonitor'), icon: SignalIcon, featureFlag: flagChannelMonitor },
       ],

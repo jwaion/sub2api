@@ -12,7 +12,7 @@
         </button>
 
         <div class="hidden min-w-0 lg:flex lg:items-baseline lg:gap-2.5">
-          <h1 class="truncate text-[15px] font-semibold tracking-tight text-gray-900 dark:text-white">
+          <h1 :title="pageTitle" class="shrink-0 max-w-full truncate text-[15px] font-semibold tracking-tight text-gray-900 dark:text-white">
             {{ pageTitle }}
           </h1>
           <p v-if="pageDescription" class="truncate text-xs text-gray-500 dark:text-dark-400" :title="pageDescription">
@@ -21,24 +21,42 @@
         </div>
       </div>
 
+      <AnnouncementTicker v-if="user" class="min-[1366px]:min-w-[10rem]" @open="announcementBell?.openDetail($event)" />
+
       <!-- Right: Announcements + Docs + Language + Subscriptions + Balance + User Dropdown -->
-      <div class="flex shrink-0 items-center gap-1 sm:gap-3">
+      <div class="flex shrink-0 items-center gap-1 xl:gap-2 2xl:gap-3">
+        <!-- Public data shortcut: keep this discoverable without adding another
+             primary navigation item to the admin sidebar. -->
+        <router-link
+          v-if="authStore.isAdmin"
+          to="/admin/public-transit"
+          :title="t('publicTransit.nav')"
+          :aria-label="t('publicTransit.nav')"
+          class="hidden items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-white sm:flex"
+        >
+          <Icon name="globe" size="sm" />
+          <span class="hidden 2xl:inline">{{ t('publicTransit.nav') }}</span>
+        </router-link>
+        <NewFeatureBadge v-if="authStore.isAdmin" class="hidden sm:inline-flex" compact :notice-id="NEW_FEATURE_NOTICES.publicTransit" :user-id="authStore.user?.id" />
+
         <!-- Announcement Bell -->
-        <AnnouncementBell v-if="user" />
+        <AnnouncementBell v-if="user" ref="announcementBell" />
 
         <!-- Docs Link -->
         <a
           v-if="docUrl"
           :href="docUrl"
+          :title="t('nav.docs')"
+          :aria-label="t('nav.docs')"
           target="_blank"
           rel="noopener noreferrer"
           class="hidden items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-white sm:flex"
         >
           <Icon name="book" size="sm" />
-          <span class="hidden sm:inline">{{ t('nav.docs') }}</span>
+          <span class="hidden 2xl:inline">{{ t('nav.docs') }}</span>
         </a>
 
-        <!-- Model Plaza Entry (icon only below sm) -->
+        <!-- Model Plaza Entry -->
         <router-link
           v-if="user && modelPlazaEnabled"
           :to="{ path: '/model-plaza', query: { embedded: '1' } }"
@@ -47,7 +65,7 @@
           class="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-white"
         >
           <Icon name="grid" size="sm" />
-          <span class="hidden sm:inline">{{ t('nav.modelPlaza') }}</span>
+          <span class="hidden 2xl:inline">{{ t('nav.modelPlaza') }}</span>
         </router-link>
 
         <ThemePicker />
@@ -124,15 +142,15 @@
               >
               <span v-else>{{ userInitials }}</span>
             </div>
-            <div class="hidden text-left md:block">
-              <div class="text-sm font-medium text-gray-900 dark:text-white">
+            <div class="hidden max-w-32 text-left xl:block">
+              <div class="truncate text-sm font-medium text-gray-900 dark:text-white" :title="displayName">
                 {{ displayName }}
               </div>
               <div class="text-xs text-gray-500 dark:text-dark-400">
                 {{ t('admin.users.roles.' + user.role) }}
               </div>
             </div>
-            <Icon name="chevronDown" size="sm" class="hidden text-gray-400 md:block" />
+            <Icon name="chevronDown" size="sm" class="hidden text-gray-400 xl:block" />
           </button>
 
           <!-- Dropdown Menu -->
@@ -288,6 +306,7 @@ import { useAdminSettingsStore } from '@/stores/adminSettings'
 import LocaleSwitcher from '@/components/common/LocaleSwitcher.vue'
 import SubscriptionProgressMini from '@/components/common/SubscriptionProgressMini.vue'
 import AnnouncementBell from '@/components/common/AnnouncementBell.vue'
+import AnnouncementTicker from '@/components/common/AnnouncementTicker.vue'
 import NewFeatureBadge from '@/components/common/NewFeatureBadge.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useCustomerSummary } from '@/composables/useCustomerSummary'
@@ -308,6 +327,7 @@ const adminSettingsStore = useAdminSettingsStore()
 const onboardingStore = useOnboardingStore()
 const { copyToClipboard } = useClipboard()
 
+const announcementBell = ref<InstanceType<typeof AnnouncementBell> | null>(null)
 const dropdownOpen = ref(false)
 // Share the dashboard and billing snapshot so opening the menu never starts a ranking query.
 const { stats: customerSummary, refresh: refreshCustomerSummary } = useCustomerSummary()
