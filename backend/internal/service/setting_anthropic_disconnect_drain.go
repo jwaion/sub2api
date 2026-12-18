@@ -39,8 +39,8 @@ func deploymentAnthropicDrainSettings(cfg *config.Config) *AnthropicDisconnectDr
 
 func (v *AnthropicDisconnectDrainSettings) validate() error {
 	const reason = "INVALID_ANTHROPIC_DISCONNECT_DRAIN_SETTINGS"
-	if v == nil || v.TimeoutSeconds < 1 || v.TimeoutSeconds > 900 {
-		return infraerrors.BadRequest(reason, "timeout_seconds must be between 1 and 900")
+	if v == nil || v.TimeoutSeconds < 1 || v.TimeoutSeconds > config.MaxAnthropicDisconnectDrainTimeoutSeconds {
+		return infraerrors.BadRequest(reason, fmt.Sprintf("timeout_seconds must be between 1 and %d", config.MaxAnthropicDisconnectDrainTimeoutSeconds))
 	}
 	if v.AccountIDs == nil {
 		return infraerrors.BadRequest(reason, "account_ids must be an explicit array")

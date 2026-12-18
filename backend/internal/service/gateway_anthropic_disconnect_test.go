@@ -88,9 +88,9 @@ func (st *drainTestStream) finish(t *testing.T) *AnthropicStreamAudit {
 // supplier's record timestamp equals the arrival of its terminal SSE frame.
 func TestAnthropicDisconnectHistoricalWindows(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	for _, wait := range []int{180, 600} {
+	for _, wait := range []int{180, 600, 900, 1800} {
 		for _, cut := range []int{125, 180} {
-			for _, late := range []int{6, 139, 465, 485} {
+			for _, late := range []int{6, 139, 465, 485, 970, 1799, 1801} {
 				t.Run(fmt.Sprintf("budget_%d/cut_%d/delay_%d", wait, cut, late), func(t *testing.T) {
 					synctest.Test(t, func(t *testing.T) {
 						st := startDrainTest(t, wait, 180, 10, "")

@@ -76,6 +76,7 @@ func TestAnthropicDisconnectDrainAdminSaveAndReset(t *testing.T) {
 	check(http.MethodGet, "", fallback)
 	for _, tc := range []struct{ body, want string }{
 		{`{"enabled":true,"timeout_seconds":900,"account_ids":[5,9]}`, `{"enabled":true,"timeout_seconds":900,"account_ids":[5,9],"overridden":true}`},
+		{`{"enabled":true,"timeout_seconds":1800,"account_ids":[5,9]}`, `{"enabled":true,"timeout_seconds":1800,"account_ids":[5,9],"overridden":true}`},
 		{`{"enabled":true,"timeout_seconds":1,"account_ids":[]}`, `{"enabled":true,"timeout_seconds":1,"account_ids":[],"overridden":true}`},
 		{`{"enabled":false,"timeout_seconds":180,"account_ids":[9]}`, `{"enabled":false,"timeout_seconds":180,"account_ids":[9],"overridden":true}`},
 		{`{"reset":true}`, fallback},
@@ -103,7 +104,7 @@ func TestAnthropicDisconnectDrainAdminInvalidUpdatePreservesScope(t *testing.T) 
 		`{"timeout_seconds":180,"account_ids":[]}`,
 		`{"enabled":false,"account_ids":[]}`,
 		`{"enabled":false,"timeout_seconds":0,"account_ids":[]}`,
-		`{"enabled":true,"timeout_seconds":901,"account_ids":[1]}`,
+		`{"enabled":true,"timeout_seconds":1801,"account_ids":[1]}`,
 		`{"enabled":true,"timeout_seconds":1.5,"account_ids":[]}`,
 		`{"enabled":true,"timeout_seconds":180,"account_ids":[0]}`,
 		`{"enabled":true,"timeout_seconds":180,"account_ids":[1,-3]}`,

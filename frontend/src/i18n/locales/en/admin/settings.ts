@@ -1362,7 +1362,7 @@ export default {
         costHint: 'The upstream may keep generating after a disconnect. Once final usage is confirmed, the system automatically bills the user once for the cumulative total, including usage after disconnect. If the wait times out or final usage is unavailable, only usage confirmed before disconnect counts. Past bills stay unchanged.',
         seconds: 'Maximum wait (seconds)',
         secondsHint: 'The timer starts at disconnect. Heartbeats and new data do not extend it. Start with 180 seconds.',
-        invalidSeconds: 'Enter a whole number from 1 to 900.',
+        invalidSeconds: 'Enter a whole number from 1 to {max}.',
         scope: 'Apply to',
         selected: 'Selected accounts',
         all: 'All eligible accounts',

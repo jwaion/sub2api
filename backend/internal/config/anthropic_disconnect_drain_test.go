@@ -26,7 +26,9 @@ func TestAnthropicDisconnectDrainConfig(t *testing.T) {
 		{name: "env overrides YAML", yaml: canary, enabled: "true", seconds: "600", ids: "102,103", want103: 600},
 		{name: "disable canary via env", yaml: canary, enabled: "false"},
 		{name: "minimum", enabled: "true", seconds: "1", want101: 1, want103: 1},
-		{name: "maximum", enabled: "true", seconds: "900", ids: "101", want101: 900},
+		{name: "previous maximum", enabled: "true", seconds: "900", ids: "101", want101: 900},
+		{name: "above previous maximum", enabled: "true", seconds: "901", want101: 901, want103: 901},
+		{name: "maximum", enabled: "true", seconds: "1800", ids: "101", want101: 1800},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resetViperWithJWTSecret(t)
@@ -47,7 +49,7 @@ func TestAnthropicDisconnectDrainConfig(t *testing.T) {
 
 func TestAnthropicDisconnectDrainRejectsInvalidConfig(t *testing.T) {
 	for _, setting := range []string{
-		"timeout_seconds: 0", "timeout_seconds: -1", "timeout_seconds: 901", "timeout_seconds: 20.5",
+		"timeout_seconds: 0", "timeout_seconds: -1", "timeout_seconds: 1801", "timeout_seconds: 20.5",
 		"account_ids: [101, 0]", "account_ids: [-1]", "account_ids: [101.5]",
 	} {
 		t.Run(setting, func(t *testing.T) {

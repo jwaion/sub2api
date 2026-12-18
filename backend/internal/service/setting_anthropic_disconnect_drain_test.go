@@ -69,19 +69,19 @@ func TestAnthropicDisconnectDrainOnlyExplicitEmptyScopeAppliesToAll(t *testing.T
 	cfg.Gateway.AnthropicDisconnectDrainAccountIDs = []int64{4}
 	repo := &panelRateLimitSettingRepo{}
 	s := NewSettingService(repo, cfg)
-	require.NoError(t, s.SetAnthropicDisconnectDrainSettings(ctx, &AnthropicDisconnectDrainSettings{Enabled: true, TimeoutSeconds: 900, AccountIDs: []int64{}}))
-	require.Equal(t, 900*time.Second, s.anthropicDrainPolicy(ctx).AnthropicDisconnectDrainTimeout(123))
+	require.NoError(t, s.SetAnthropicDisconnectDrainSettings(ctx, &AnthropicDisconnectDrainSettings{Enabled: true, TimeoutSeconds: 1800, AccountIDs: []int64{}}))
+	require.Equal(t, 1800*time.Second, s.anthropicDrainPolicy(ctx).AnthropicDisconnectDrainTimeout(123))
 	for _, invalid := range []*AnthropicDisconnectDrainSettings{
 		nil,
 		{Enabled: true, TimeoutSeconds: 1},
 		{Enabled: true, TimeoutSeconds: 0, AccountIDs: []int64{}},
-		{Enabled: true, TimeoutSeconds: 901, AccountIDs: []int64{}},
+		{Enabled: true, TimeoutSeconds: 1801, AccountIDs: []int64{}},
 		{Enabled: true, TimeoutSeconds: 1, AccountIDs: []int64{-1, 4}},
 		{Enabled: true, TimeoutSeconds: 1, AccountIDs: []int64{0}},
 	} {
 		err := s.SetAnthropicDisconnectDrainSettings(ctx, invalid)
 		require.True(t, infraerrors.IsBadRequest(err))
-		require.Equal(t, 900*time.Second, s.anthropicDrainPolicy(ctx).AnthropicDisconnectDrainTimeout(123))
+		require.Equal(t, 1800*time.Second, s.anthropicDrainPolicy(ctx).AnthropicDisconnectDrainTimeout(123))
 	}
 	require.NoError(t, s.ResetAnthropicDisconnectDrainSettings(ctx))
 	require.Zero(t, s.anthropicDrainPolicy(ctx).AnthropicDisconnectDrainTimeout(123))

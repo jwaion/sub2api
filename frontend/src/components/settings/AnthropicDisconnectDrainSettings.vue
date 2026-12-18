@@ -22,14 +22,14 @@
           <div>
             <label for="claude-drain-seconds" class="input-label">{{ t('admin.settings.anthropicDisconnectDrain.seconds') }}</label>
             <input
-              id="claude-drain-seconds" v-model.number="seconds" type="number" min="1" max="900" step="1"
+              id="claude-drain-seconds" v-model.number="seconds" type="number" min="1" :max="maxSeconds" step="1"
               class="input w-32" :aria-invalid="!validSeconds" aria-describedby="claude-drain-seconds-hint" @keydown.enter.prevent
             />
             <p id="claude-drain-seconds-hint" class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
               {{ t('admin.settings.anthropicDisconnectDrain.secondsHint') }}
             </p>
             <p v-if="!validSeconds" role="alert" class="mt-1 text-sm text-red-600 dark:text-red-400">
-              {{ t('admin.settings.anthropicDisconnectDrain.invalidSeconds') }}
+              {{ t('admin.settings.anthropicDisconnectDrain.invalidSeconds', { max: maxSeconds }) }}
             </p>
           </div>
           <fieldset class="min-w-0 space-y-3">
@@ -103,7 +103,8 @@ const seconds = ref<number | string>('')
 const accounts = ref('')
 const scope = ref<'selected' | 'all'>('selected')
 
-const validSeconds = computed(() => typeof seconds.value === 'number' && Number.isInteger(seconds.value) && seconds.value >= 1 && seconds.value <= 900)
+const maxSeconds = 1800
+const validSeconds = computed(() => typeof seconds.value === 'number' && Number.isInteger(seconds.value) && seconds.value >= 1 && seconds.value <= maxSeconds)
 const accountIds = computed(() => {
   // An empty list means every eligible account. Only an explicit scope choice may send it.
   if (scope.value === 'all') return []

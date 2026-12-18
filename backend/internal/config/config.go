@@ -1505,6 +1505,9 @@ type GatewayConfig struct {
 	CNProviders GatewayCNProvidersConfig `mapstructure:"cn_providers"`
 }
 
+// MaxAnthropicDisconnectDrainTimeoutSeconds 是部署配置和后台设置共用的续读上限。
+const MaxAnthropicDisconnectDrainTimeoutSeconds = 1800
+
 // AnthropicDisconnectDrainTimeout 返回该账号断开后的总续读预算。0 表示立即取消。
 func (c *GatewayConfig) AnthropicDisconnectDrainTimeout(accountID int64) time.Duration {
 	if c == nil || !c.AnthropicDisconnectDrainEnabled {
@@ -1513,7 +1516,7 @@ func (c *GatewayConfig) AnthropicDisconnectDrainTimeout(accountID int64) time.Du
 	if ids := c.AnthropicDisconnectDrainAccountIDs; len(ids) > 0 && !slices.Contains(ids, accountID) {
 		return 0
 	}
-	if c.AnthropicDisconnectDrainTimeoutSeconds < 1 || c.AnthropicDisconnectDrainTimeoutSeconds > 900 {
+	if c.AnthropicDisconnectDrainTimeoutSeconds < 1 || c.AnthropicDisconnectDrainTimeoutSeconds > MaxAnthropicDisconnectDrainTimeoutSeconds {
 		return 0
 	}
 	return time.Duration(c.AnthropicDisconnectDrainTimeoutSeconds) * time.Second
@@ -4069,8 +4072,8 @@ func (c *Config) Validate() error {
 		(c.Gateway.StreamDataIntervalTimeout < 30 || c.Gateway.StreamDataIntervalTimeout > 300) {
 		return fmt.Errorf("gateway.stream_data_interval_timeout must be 0 or between 30-300 seconds")
 	}
-	if n := c.Gateway.AnthropicDisconnectDrainTimeoutSeconds; n < 1 || n > 900 {
-		return fmt.Errorf("gateway.anthropic_disconnect_drain_timeout_seconds must be between 1 and 900 seconds")
+	if n := c.Gateway.AnthropicDisconnectDrainTimeoutSeconds; n < 1 || n > MaxAnthropicDisconnectDrainTimeoutSeconds {
+		return fmt.Errorf("gateway.anthropic_disconnect_drain_timeout_seconds must be between 1 and %d seconds", MaxAnthropicDisconnectDrainTimeoutSeconds)
 	}
 	for _, id := range c.Gateway.AnthropicDisconnectDrainAccountIDs {
 		if id <= 0 {

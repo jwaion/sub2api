@@ -44,6 +44,10 @@ describe('Claude stream drain admin settings', () => {
     expect(client.get).toHaveBeenCalledWith(path)
     expect(client.put).not.toHaveBeenCalled()
     expect(w.get<HTMLInputElement>(seconds).element.value).toBe('180')
+    expect(w.get(seconds).attributes('max')).toBe('1800')
+    await w.get(seconds).setValue('1801')
+    expect(w.get('[role="alert"]').text()).toContain('1800')
+    await w.get(seconds).setValue('1800')
     expect(w.get('[role="switch"]').attributes('aria-checked')).toBe('false')
     const billingHint = w.get('#claude-drain-cost').text()
     expect(billingHint).toContain(locale === 'zh' ? '自动按最终累计用量计费一次' : 'automatically bills the user once')
@@ -53,11 +57,10 @@ describe('Claude stream drain admin settings', () => {
     expect(w.get('[role="alert"]').text()).toContain(locale === 'zh' ? '全部符合条件' : 'all eligible accounts')
     await w.get('[name="claude-drain-scope"][value="selected"]').setValue(true)
     await w.get(ids).setValue('42， 101,42')
-    await w.get(seconds).setValue('600')
     client.put.mockResolvedValueOnce({ data: canary })
     await w.get(save).trigger('click')
     await flushPromises()
-    expect(client.put).toHaveBeenCalledWith(path, { enabled: true, timeout_seconds: 600, account_ids: [42, 101] })
+    expect(client.put).toHaveBeenCalledWith(path, { enabled: true, timeout_seconds: 1800, account_ids: [42, 101] })
     expect(w.get<HTMLInputElement>(seconds).element.value).toBe('540')
     expect(w.get<HTMLInputElement>(ids).element.value).toBe('101, 102')
     expect(w.find(reset).exists()).toBe(true)
@@ -84,13 +87,13 @@ describe('Claude stream drain admin settings', () => {
   it('validates the timeout and preserves the canary list when disabled', async () => {
     client.get.mockResolvedValue({ data: canary })
     const w = await render()
-    for (const value of ['', '0', '1.5', '901']) {
+    for (const value of ['', '0', '1.5', '1801']) {
       await w.get(seconds).setValue(value)
       expect(w.get(save).attributes('disabled')).toBeDefined()
       expect(w.get(seconds).attributes('aria-invalid')).toBe('true')
     }
     await w.get('[role="switch"]').trigger('click')
-    for (const value of ['1', '900']) {
+    for (const value of ['1', '900', '901', '1800']) {
       await w.get(seconds).setValue(value)
       await w.get(save).trigger('click')
       await flushPromises()

@@ -42,7 +42,7 @@
 部署包含本次改动的前后端后，用管理员账号打开 **系统设置 → 网关服务 → Claude 流式断连续读**。可在设置搜索中输入“断连续读”，或访问本站路径 `/admin/settings?tab=gateway#settings-section-anthropic-disconnect-drain`。
 
 1. 先选「指定账号」，输入本站的上游账号 ID，如 `101,102`。中文逗号也可以。请勿输入 API Key。空白、非正整数和格式错误的 ID 无法保存。需要全量开启时明确选「全部符合条件的账号」。
-2. 设置「最长续读时间（秒）」，填 1～900 之间的整数，建议从 180 秒开始。
+2. 设置「最长续读时间（秒）」，填 1～1800 之间的整数，建议从 180 秒开始。v1.0.6 起上限为 30 分钟，升级保留已有设置。若需回滚到上限为 900 秒的版本，请先将后台及部署配置的时限降至 900 秒以内。
 3. 打开「启用断连续读」，点击**这张卡片里的保存**。页面会显示当前使用后台设置。此项独立保存，其他设置的保存按钮不会写入或清空它。
 4. 关闭时只需关掉开关并在卡片内保存，时限和账号列表保留。想重新使用环境变量或 YAML 时，点击「恢复部署配置」并确认。如果部署配置原本开启，恢复后会重新开启。
 
@@ -66,7 +66,7 @@ gateway:
 | 配置 | 默认 | 说明 |
 | --- | --- | --- |
 | `anthropic_disconnect_drain_enabled` | `false` | 关闭时立即中止，仍记录异常 |
-| `anthropic_disconnect_drain_timeout_seconds` | `180` | 整数 1～900 秒，超范围拒绝启动 |
+| `anthropic_disconnect_drain_timeout_seconds` | `180` | 整数 1～1800 秒，超范围拒绝启动 |
 | `anthropic_disconnect_drain_account_ids` | `[]` | 正整数账号 ID 列表。空列表允许全部符合条件的账号。所有命中账号共用一个时限 |
 
 同等环境变量如下，多账号可写 `123,456`。未设置后台覆盖时，非空环境变量优先于文件配置。修改部署默认值需重启应用或重建容器。仅在页面调整无需重启。
@@ -271,9 +271,9 @@ COREPACK_ENABLE_AUTO_PIN=0 pnpm exec vitest run --minWorkers=1 --maxWorkers=1 \
 | --- | --- |
 | `service/setting_anthropic_disconnect_drain_test.go`、`handler/admin/setting_handler_anthropic_disconnect_drain_test.go`、`server/routes/admin_route_policy_test.go` | 运行时覆盖、旧读取不能覆盖新保存、恢复、错误与权限校验 |
 | `components/settings/AnthropicDisconnectDrainSettings.spec.ts` | 开关、灰度范围、保存、恢复、失败重试与全量警告 |
-| `config/anthropic_disconnect_drain_test.go` | 默认关闭、YAML、环境变量优先级、灰度、非法值和 1～900 秒边界 |
+| `config/anthropic_disconnect_drain_test.go` | 默认关闭、YAML、环境变量优先级、灰度、非法值和 1～1800 秒边界 |
 | `service/gateway_anthropic_stream_meter_test.go` | 多次累计、明确零、无用量、别名、TTL、重复和非法计数 |
-| `service/gateway_anthropic_disconnect_test.go` | 可控时钟模拟 125/180 秒断开和 6/139/465/485 秒后到达的 128000，持续心跳、正文/Flush 失败、EOF、错误原因、同一时刻终止、工具前缀、超大帧和响应头等待 |
+| `service/gateway_anthropic_disconnect_test.go` | 可控时钟模拟 125/180 秒断开，覆盖 970 秒后到达的 128000 个输出 Token、1799 秒内成功与 1801 秒超时，以及持续心跳、正文/Flush 失败、EOF、错误原因、同一时刻终止、工具前缀、超大帧和响应头等待 |
 | `service/gateway_anthropic_disconnect_billing_test.go` | 0.9/1.1/1.3 用户倍率、0.8 账号倍率、缓存、余额和订阅、重复任务、冲突及未知用量 |
 | `service/gateway_anthropic_drain_resources_test.go`、`repository/concurrency_anthropic_drain_test.go` | 租约丢失、关停、账号停用、续读容量、预留释放和失效成员不能重抢 |
 | `handler/gateway_anthropic_disconnect_drain_test.go` | 两端本地 HTTP 服务及真实客户端断连。验证响应头前取消、1 到 128000 的累计输出、超时回退、单次结算和预留清理 |
