@@ -925,6 +925,11 @@ func TestAPIContracts(t *testing.T) {
 						"ops_metrics_interval_seconds": 60,
                     "balance_merge_settlement_enabled": false,
                     "balance_merge_settlement_user_ids": [],
+						"per_request_zero_usage_policy": {
+							"mode": "verified_only",
+							"final_receipt_sites": [],
+							"final_debit_headers": []
+						},
 						"site_name": "Sub2API",
 						"site_logo": "",
 						"site_subtitle": "Subtitle",
@@ -1426,6 +1431,11 @@ func TestAPIContracts(t *testing.T) {
 					"ops_metrics_interval_seconds": 60,
                     "balance_merge_settlement_enabled": false,
                     "balance_merge_settlement_user_ids": [],
+					"per_request_zero_usage_policy": {
+						"mode": "verified_only",
+						"final_receipt_sites": [],
+						"final_debit_headers": []
+					},
 					"min_claude_code_version": "",
 					"max_claude_code_version": "",
 					"allow_ungrouped_key_scheduling": false,
