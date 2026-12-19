@@ -1064,6 +1064,9 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 	refusalDetector := newOpenAIChatSilentRefusalDetector(requestBodyLen)
 	var streamFailoverErr *UpstreamFailoverError
 	var streamNonFailoverErr error
+	// Unknown frames and tool calls can hide useful output even without a TTFT.
+	// Only startup metadata may precede a failure eligible for reconciliation.
+	metadataOnly, upstreamFailed := true, false
 	terminalEventType := ""
 	// Grok chat bridge reuses Responses SSE; count native search tools for surcharge.
 	searchCount := 0
@@ -1121,11 +1124,20 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 
 		var event apicompat.ResponsesStreamEvent
 		if err := json.Unmarshal([]byte(payload), &event); err != nil {
+			metadataOnly = false
 			logger.L().Warn("openai chat_completions stream: failed to parse event",
 				zap.Error(err),
 				zap.String("request_id", requestID),
 			)
 			return false
+		}
+		switch event.Type {
+		case "response.created", "response.in_progress", "response.failed", "error":
+			if event.Response != nil && len(event.Response.Output) > 0 {
+				metadataOnly = false
+			}
+		default:
+			metadataOnly = false
 		}
 		observer.ObserveOpenAI([]byte(payload), event.Type)
 		if c.Request != nil {
@@ -1232,6 +1244,7 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 			if !clientDisconnected {
 				c.Writer.Flush()
 			}
+			upstreamFailed = true
 			streamNonFailoverErr = fmt.Errorf("upstream response failed: %s", message)
 			return true
 		}
@@ -1308,7 +1321,11 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 			return resultWithUsage(), streamFailoverErr
 		}
 		if streamNonFailoverErr != nil {
-			return resultWithUsage(), streamNonFailoverErr
+			result := resultWithUsage()
+			if upstreamFailed && metadataOnly && firstTokenMs == nil && !clientDisconnected {
+				result.chatFailureBeforeOutput = "upstream_error"
+			}
+			return result, streamNonFailoverErr
 		}
 		if finalChunks := apicompat.FinalizeResponsesChatStream(state); len(finalChunks) > 0 && !clientDisconnected {
 			for _, chunk := range finalChunks {
@@ -1393,7 +1410,11 @@ func (s *OpenAIGatewayService) handleChatStreamingResponse(
 		}
 	}
 	missingTerminalErr := func() (*OpenAIForwardResult, error) {
-		return resultWithUsage(), fmt.Errorf("stream usage incomplete: missing terminal event")
+		result := resultWithUsage()
+		if metadataOnly && !clientOutputStarted && firstTokenMs == nil && !clientDisconnected {
+			result.chatFailureBeforeOutput = "missing_terminal"
+		}
+		return result, fmt.Errorf("stream usage incomplete: missing terminal event")
 	}
 	processFrame := func(frame openAICompatSSEFrame) bool {
 		payload := openAICompatPayloadWithEventType(frame.Data, frame.EventType)

@@ -1411,6 +1411,10 @@ billing:
   # Set to 0 to only require balance > 0.
   # 余额计费请求转发前要求的保守最小余额；设为 0 则仅要求余额 > 0。
   minimum_balance_reserve: 0.000001
+  # 默认仅留存 New API 按次失败的对账证据。只有供应商确认逐单零消费回执
+  # 代表钱包最终零实扣（含预扣已退），才填写其精确 HTTPS 站点，保留租户路径，去掉 /v1。
+  # 空名单不自动免单。详见 docs/new-api-failed-request-billing.md。
+  new_api_final_receipt_sites: []
   # 开启后，空名单对所有用户生效；填写 ID 则仅对名单内用户生效。仅合并普通个人钱包 Token 扣费。
   # 停止入队时先关闭开关，保留名单运行至待扣队列清空，再移除名单。
   # See docs/balance-merge-settlement.md for rollout and drain.

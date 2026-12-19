@@ -4748,6 +4748,22 @@
             </div>
           </div>
 
+          <section class="card" data-testid="per-request-zero-usage">
+            <div class="border-b border-gray-100 px-6 py-4 dark:border-dark-700">
+              <h2 id="settings-section-per-request-zero-usage" tabindex="-1" class="text-lg font-semibold text-gray-900 dark:text-white">
+                {{ t("admin.settings.zeroUsage.title") }}
+              </h2>
+              <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                {{ t("admin.settings.zeroUsage.description") }}
+              </p>
+            </div>
+            <PerRequestZeroUsageSettings
+              ref="zeroUsageEditor"
+              :policy="form.per_request_zero_usage_policy"
+              :saving="saving"
+            />
+          </section>
+
           <!-- Claude Code Settings -->
           <div class="card">
             <div
@@ -9920,6 +9936,7 @@
 
 <script setup lang="ts">
 import ModelPlazaCurrencySettings from '@/components/settings/ModelPlazaCurrencySettings.vue'
+import PerRequestZeroUsageSettings from "@/components/settings/PerRequestZeroUsageSettings.vue";
 import { defaultPlazaCurrencySettings } from '@/utils/plazaCurrency'
 import EncryptedHistory409Settings from "@/components/settings/EncryptedHistory409Settings.vue";
 import EncryptedHistory400Settings from "@/components/settings/EncryptedHistory400Settings.vue";
@@ -10129,6 +10146,8 @@ function handleSettingsTabKeydown(event: KeyboardEvent, tab: SettingsTab): void 
 const { copyToClipboard } = useClipboard();
 
 const saving = ref(false);
+
+const zeroUsageEditor = ref<InstanceType<typeof PerRequestZeroUsageSettings> | null>(null);
 
 // Balance merge settlement allowlist is edited as comma-separated text.
 const balanceMergeUserIDsText = ref("");
@@ -12403,6 +12422,13 @@ const siteBillingModeHint = computed(() =>
 async function saveSettings() {
   saving.value = true;
   try {
+    const zeroUsage = zeroUsageEditor.value?.collectUpdate();
+    if (zeroUsage?.error) {
+      appStore.showError(zeroUsage.error);
+      if (activeTab.value !== "gateway") selectSettingsTab("gateway");
+      window.requestAnimationFrame(() => document.getElementById("zero-usage-error")?.focus());
+      return;
+    }
     const balanceMergeUserIDs = parseBalanceMergeUserIDs(balanceMergeUserIDsText.value);
     if (balanceMergeUserIDs === null) {
       appStore.showError(t("admin.settings.balanceMergeSettlement.invalidUserIds"));
@@ -12802,6 +12828,7 @@ async function saveSettings() {
       openai_400_omit_encrypted_history_enabled: form.openai_400_omit_encrypted_history_enabled,
       enable_identity_patch: form.enable_identity_patch,
       identity_patch_prompt: form.identity_patch_prompt,
+      ...(zeroUsage?.policy ? { per_request_zero_usage_policy: zeroUsage.policy } : {}),
       ...(savedBalanceMergeEnabled !== form.balance_merge_settlement_enabled ||
         JSON.stringify(form.balance_merge_settlement_user_ids) !== JSON.stringify(balanceMergeUserIDs)
         ? { balance_merge_settlement_enabled: form.balance_merge_settlement_enabled,

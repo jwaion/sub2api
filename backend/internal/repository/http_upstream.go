@@ -293,6 +293,9 @@ func (s *httpUpstreamService) Do(req *http.Request, proxyURL string, accountID i
 	}
 
 	// 获取或创建对应的客户端，并标记请求占用
+	if observe := service.ObservePerRequestUpstream(req, accountID); observe != nil {
+		defer func() { observe(response) }()
+	}
 	if s.useRegionalEgress(proxyURL, accountID, profile) {
 		return s.doRegionalEgress(req, accountID, accountConcurrency, profile, nil)
 	}
@@ -406,6 +409,9 @@ func (s *httpUpstreamService) DoWithTLS(req *http.Request, proxyURL string, acco
 		return nil, err
 	}
 
+	if observe := service.ObservePerRequestUpstream(req, accountID); observe != nil {
+		defer func() { observe(response) }()
+	}
 	if s.useRegionalEgress(proxyURL, accountID, upstreamProfile) {
 		return s.doRegionalEgress(req, accountID, accountConcurrency, upstreamProfile, profile)
 	}

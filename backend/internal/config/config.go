@@ -1027,6 +1027,8 @@ func normalizeProxyProbeURLs(targets []ProbeURLConfig) ([]ProbeURLConfig, error)
 }
 
 type BillingConfig struct {
+	// Only sites whose zero-consumption receipt certifies final wallet settlement.
+	NewAPIFinalReceiptSites       []string             `mapstructure:"new_api_final_receipt_sites"`
 	BalanceMergeSettlementEnabled bool                 `mapstructure:"balance_merge_settlement_enabled"`
 	BalanceMergeSettlementUserIDs []int64              `mapstructure:"balance_merge_settlement_user_ids"`
 	CircuitBreaker                CircuitBreakerConfig `mapstructure:"circuit_breaker"`
@@ -2635,6 +2637,7 @@ func setDefaults() {
 	viper.SetDefault("billing.circuit_breaker.reset_timeout_seconds", 30)
 	viper.SetDefault("billing.circuit_breaker.half_open_requests", 3)
 	viper.SetDefault("billing.minimum_balance_reserve", 0.000001)
+	viper.SetDefault("billing.new_api_final_receipt_sites", []string{})
 	viper.SetDefault("billing.balance_merge_settlement_enabled", false)
 	viper.SetDefault("billing.balance_merge_settlement_user_ids", []int64{})
 	viper.SetDefault("billing.user_platform_quota_cache_ttl_seconds", 86400)

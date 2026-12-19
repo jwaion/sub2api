@@ -21,6 +21,8 @@ import (
 
 // OpenAIRecordUsageInput input for recording usage
 type OpenAIRecordUsageInput struct {
+	// A single receipt cannot rule out charges on previous attempts.
+	ChatRetried        bool
 	Result             *OpenAIForwardResult
 	APIKey             *APIKey
 	User               *User
@@ -456,7 +458,23 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		}
 	}
 
-	if subscription == nil && result.ImageCount == 0 && result.VideoCount == 0 && result.WebSearchCalls == 0 && result.AudioUsage == nil && result.SearchCount == 0 && deepseekSettlementUsage(ctx) == nil && result.WanBaseCost == nil && result.MiniMaxH3BaseCost == nil && customerCostDetails == nil && s.resolver != nil {
+	var chargeAudit *PerRequestZeroUsageAudit
+	if result.Usage.InputTokens == 0 && result.Usage.OutputTokens == 0 && result.Usage.billingUsageTokens() == (UsageTokens{}) &&
+		!result.ImageEndpoint && result.ImageCount == 0 && result.VideoCount == 0 && result.WebSearchCalls == 0 && result.SearchCount == 0 &&
+		result.AudioUsage == nil && result.WanBaseCost == nil && result.MiniMaxH3BaseCost == nil && len(result.TurnUsages) == 0 &&
+		!input.CyberBlocked && !isGrokVideoUsageResult(result, billingModels) && deepseekSettlementUsage(ctx) == nil {
+		v := perRequestVerifier{s.settingService, s.cfg, s.httpUpstream, s.validateUpstreamBaseURL}
+		chargeAudit = v.apply(ctx, cost, perRequestZeroInput{
+			account: account, model: upstreamSentModel(result.Model, result.UpstreamModel),
+			failure: result.chatFailureBeforeOutput, first: result.FirstTokenMs != nil, output: result.FirstActualContentMs != nil,
+			disconnected: result.ClientDisconnect, retried: input.ChatRetried || result.HeaderTimeoutRetries != 0, ws: result.OpenAIWSMode,
+		})
+	}
+	waived := chargeAudit.waived()
+	if waived {
+		customerCostDetails = nil
+	}
+	if !waived && subscription == nil && result.ImageCount == 0 && result.VideoCount == 0 && result.WebSearchCalls == 0 && result.AudioUsage == nil && result.SearchCount == 0 && deepseekSettlementUsage(ctx) == nil && result.WanBaseCost == nil && result.MiniMaxH3BaseCost == nil && customerCostDetails == nil && s.resolver != nil {
 		multiplier = applyUsageDiscount(ctx, s.usageLogRepo, s.cfg, apiKey, user, account, pricingAt, cost, multiplier, func() bool {
 			for _, model := range billingModels {
 				if s.resolveOpenAIChannelPricing(ctx, model, apiKey) != nil {
@@ -529,7 +547,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		s.excelOAuthReauth.recordConnectionUsage(ctx, account.ID, apiKey.ID, result.AuthConnectionID, requestID)
 	}
 	usageLog := &UsageLog{
-		SLAExcluded:              result.SLAExcluded,
+		SLAExcluded:              result.SLAExcluded || chargeAudit.verified(),
 		CustomerCostDetails:      customerCostDetails,
 		Platform:                 usagePlatformForRequest(ctx, account, apiKey, input.QuotaPlatform),
 		UserID:                   user.ID,
@@ -662,7 +680,10 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	}
 
 	// 计算账号统计定价费用（使用最终上游模型匹配自定义规则）
-	if apiKey.GroupID != nil {
+	if chargeAudit.verified() {
+		// Per-request account pricing would otherwise bill one unit again.
+		usageLog.AccountStatsCost = new(float64)
+	} else if apiKey.GroupID != nil {
 		statsBase := cost.TotalCost
 		freeTier := customerCostDetails != nil && (customerCostDetails.FreeFast || customerCostDetails.FreeUltrafast)
 		if freeTier {
@@ -679,6 +700,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	}
 
 	captureGatewayProcurementCost(usageLog, account)
+	usageLog.ProcurementCostSnapshot.PerRequestZeroUsage = chargeAudit
 	simpleModeKeyRateLimitOnly := simpleModeKeyRateLimitBillingEnabled(s.cfg, apiKey)
 	if s.cfg != nil && s.cfg.RunMode == config.RunModeSimple && !simpleModeKeyRateLimitOnly {
 		writeUsageLogBestEffort(ctx, s.usageLogRepo, usageLog, "service.openai_gateway")

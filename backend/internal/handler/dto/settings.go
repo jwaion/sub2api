@@ -216,6 +216,8 @@ type SystemSettings struct {
 	BalanceMergeSettlementEnabled bool    `json:"balance_merge_settlement_enabled"`
 	BalanceMergeSettlementUserIDs []int64 `json:"balance_merge_settlement_user_ids"`
 
+	PerRequestZeroUsagePolicy *service.PerRequestZeroUsagePolicy `json:"per_request_zero_usage_policy"`
+
 	MinClaudeCodeVersion string `json:"min_claude_code_version"`
 	MaxClaudeCodeVersion string `json:"max_claude_code_version"`
 

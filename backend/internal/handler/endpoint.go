@@ -292,7 +292,7 @@ func responsesSubpathSuffix(rawPath string) string {
 // the chain can read it via GetInboundEndpoint.
 //
 // Apply this middleware to all gateway route groups.
-func InboundEndpointMiddleware() gin.HandlerFunc {
+func InboundEndpointMiddleware(settings ...*service.SettingService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		path := ""
 		if c.Request != nil && c.Request.URL != nil {
@@ -301,7 +301,16 @@ func InboundEndpointMiddleware() gin.HandlerFunc {
 		if path == "" {
 			path = c.FullPath()
 		}
-		c.Set(ctxKeyInboundEndpoint, NormalizeInboundEndpoint(path))
+		endpoint := NormalizeInboundEndpoint(path)
+		c.Set(ctxKeyInboundEndpoint, endpoint)
+		if c.Request != nil && c.Request.Method == "POST" {
+			switch endpoint {
+			case EndpointImagesGenerations, EndpointImagesEdits, EndpointImageTasks, EndpointVideosGenerations, EndpointVideosEdits,
+				EndpointVideosExtensions, EndpointVideos, EndpointFiles, EndpointSeedanceTasks, EndpointAlphaSearch, EndpointGeminiCachedContents:
+			default:
+				c.Request = c.Request.WithContext(service.WithPerRequestObservation(c.Request.Context(), settings...))
+			}
+		}
 		c.Next()
 	}
 }

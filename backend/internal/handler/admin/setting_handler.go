@@ -306,6 +306,7 @@ func (h *SettingHandler) GetSettings(c *gin.Context) {
 		OpsMetricsIntervalSeconds:                              settings.OpsMetricsIntervalSeconds,
 		BalanceMergeSettlementEnabled:                          settings.BalanceMergeSettlementEnabled,
 		BalanceMergeSettlementUserIDs:                          settings.BalanceMergeSettlementUserIDs,
+		PerRequestZeroUsagePolicy:                              settings.PerRequestZeroUsagePolicy,
 		MinClaudeCodeVersion:                                   settings.MinClaudeCodeVersion,
 		MaxClaudeCodeVersion:                                   settings.MaxClaudeCodeVersion,
 		AllowUngroupedKeyScheduling:                            settings.AllowUngroupedKeyScheduling,

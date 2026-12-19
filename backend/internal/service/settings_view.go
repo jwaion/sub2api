@@ -277,6 +277,8 @@ type SystemSettings struct {
 	BalanceMergeSettlementEnabled bool
 	BalanceMergeSettlementUserIDs []int64
 
+	PerRequestZeroUsagePolicy *PerRequestZeroUsagePolicy
+
 	// 分组隔离：允许未分组 Key 调度（默认 false → 403）
 	AllowUngroupedKeyScheduling bool
 

@@ -215,6 +215,7 @@ issues/
 **/.credential-key-*
 !docs/credential-encryption.md
 !docs/new-api-upstream-probe.md
+!docs/new-api-failed-request-billing.md
 !docs/minimax-h3-video-relay.md
 !docs/account-ops-notifications.md
 

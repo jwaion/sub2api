@@ -1057,6 +1057,86 @@ describe("admin SettingsView payment visible method controls", () => {
     }
   });
 
+  it("saves all zero-usage modes and clears receipt sources without changing an untouched policy", async () => {
+    const policy = { mode: "verified_only", final_receipt_sites: ["https://one.example"] };
+    let saved = { ...baseSettingsResponse, per_request_zero_usage_policy: policy };
+    getSettings.mockImplementation(async () => structuredClone(saved));
+    updateSettings.mockImplementation(async payload => {
+      saved = { ...saved, ...JSON.parse(JSON.stringify(payload)) };
+      return structuredClone(saved);
+    });
+    const wrapper = mountView();
+    await flushPromises();
+    await openGatewayTab(wrapper);
+    const card = wrapper.get('[data-testid="per-request-zero-usage"]');
+    const save = async () => {
+      await wrapper.get("form").trigger("submit");
+      await flushPromises();
+    };
+    expect(card.get<HTMLInputElement>('input[value="verified_only"]').element.checked).toBe(true);
+    expect(card.get<HTMLTextAreaElement>("#zero-usage-sites").element.value).toBe("https://one.example");
+    await save();
+    expect(updateSettings.mock.calls[0][0]).not.toHaveProperty("per_request_zero_usage_policy");
+    await card.get('input[value="zero_text"]').setValue(true);
+    expect(card.get('[data-testid="zero-usage-risk"]').text()).toContain("unknownCost");
+    await card.get("#zero-usage-sites").setValue(" https://one.example \nhttps://two.example/tenant\nhttps://ONE.example/v1");
+    await card.get('[data-testid="zero-usage-add-header"]').trigger("click");
+    const headers = card.get('[data-testid="zero-usage-header"]').findAll("input");
+    await headers[0].setValue("https://three.example");
+    await headers[1].setValue("X-Request-Id");
+    await headers[2].setValue("X-Final-Debit");
+    await save();
+    expect(saved.per_request_zero_usage_policy).toEqual({
+      mode: "zero_text",
+      final_receipt_sites: ["https://one.example", "https://two.example/tenant"],
+      final_debit_headers: [{ site: "https://three.example", request_id_header: "X-Request-Id", debit_header: "X-Final-Debit" }],
+    });
+    wrapper.unmount();
+    const reloaded = mountView();
+    await flushPromises();
+    await openGatewayTab(reloaded);
+    expect(reloaded.get<HTMLInputElement>('input[value="zero_text"]').element.checked).toBe(true);
+    expect(reloaded.get<HTMLTextAreaElement>("#zero-usage-sites").element.value).toBe("https://one.example\nhttps://two.example/tenant");
+    await reloaded.get('[data-testid="zero-usage-header"] button').trigger("click");
+    await reloaded.get("#zero-usage-sites").setValue("");
+    await reloaded.get('input[value="always_free"]').setValue(true);
+    expect(reloaded.get('[data-testid="zero-usage-risk"]').text()).toContain("allCosts");
+    await reloaded.get("form").trigger("submit");
+    await flushPromises();
+    expect(saved.per_request_zero_usage_policy).toEqual({ mode: "always_free", final_receipt_sites: [], final_debit_headers: [] });
+  });
+
+  it("rejects unsafe and conflicting receipt sources before submitting settings", async () => {
+    getSettings.mockResolvedValue({ ...baseSettingsResponse, per_request_zero_usage_policy: { mode: "verified_only", final_receipt_sites: [] } });
+    const wrapper = mountView();
+    await flushPromises();
+    await openGatewayTab(wrapper);
+    expect(wrapper.get('[data-testid="zero-usage-risk"]').text()).toContain("noProof");
+    const invalid = async (key: string) => {
+      await wrapper.get("form").trigger("submit");
+      await flushPromises();
+      expect(updateSettings).not.toHaveBeenCalled();
+      expect(wrapper.get("#zero-usage-error").text()).toContain(key);
+    };
+    const sites = wrapper.get("#zero-usage-sites");
+    for (const value of ["http://bad.example", "https://*.example", "https://user:secret@bad.example",
+      "https://bad.example?token=abc", "https://bad.example/tenant/../other", "https://bad.example/v1/v1"]) {
+      await sites.setValue(value);
+      await invalid("invalidSite");
+    }
+    await sites.setValue("https://one.example");
+    await wrapper.get('[data-testid="zero-usage-add-header"]').trigger("click");
+    const headers = wrapper.get('[data-testid="zero-usage-header"]').findAll("input");
+    await headers[0].setValue("https://ONE.example/v1/");
+    await invalid("duplicate");
+    await headers[0].setValue("https://two.example");
+    await headers[1].setValue("X-Request-Id");
+    for (const value of ["X-Request-ID", "X-API-Key", "X-Cookie", "X-Client_Request_Id", "X-Final Debit", "Final-Debit"]) {
+      await headers[2].setValue(value);
+      await invalid("invalidHeaders");
+    }
+  });
+
   it("edits the balance merge allowlist, validates and reloads normalized IDs", async () => {
     let saved = { ...baseSettingsResponse };
     getSettings.mockImplementation(async () => structuredClone(saved));

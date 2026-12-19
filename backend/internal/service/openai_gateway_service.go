@@ -259,6 +259,9 @@ type OpenAIUsage struct {
 
 // OpenAIForwardResult represents the result of forwarding
 type OpenAIForwardResult struct {
+	// Internal evidence from the Responses-to-Chat bridge only.
+	chatFailureBeforeOutput string
+
 	FundingLeaseID string `json:"-"`
 	// Populated only by server-side asynchronous task settlement.
 	AgentPricing         *AgentBillingSnapshot `json:"-"`

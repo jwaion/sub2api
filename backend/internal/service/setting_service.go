@@ -199,6 +199,9 @@ type SettingService struct {
 	anthropicDrainWriteMu sync.Mutex
 	anthropicDrainRefresh singleflight.Group
 
+	perRequestZeroUsageCache   atomic.Pointer[cachedPerRequestZeroUsagePolicy]
+	perRequestZeroUsageRefresh singleflight.Group
+
 	// openAIResponseHeaderTimeoutCache lets the HTTP upstream client read the
 	// admin-configurable OpenAI response-header timeout without a DB hit per
 	// request. SetOpenAIResponseHeaderTimeoutSettings refreshes it immediately.

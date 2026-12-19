@@ -430,6 +430,16 @@ export function deriveWeChatConnectStoredMode(
   return normalizeWeChatConnectMode(legacyMode);
 }
 
+export interface PerRequestZeroUsagePolicy {
+  mode: "zero_text" | "verified_only" | "always_free";
+  final_receipt_sites: string[];
+  final_debit_headers?: Array<{
+    site: string;
+    request_id_header: string;
+    debit_header: string;
+  }>;
+}
+
 /**
  * System settings interface
  */
@@ -670,7 +680,7 @@ export interface SystemSettings {
   ops_query_mode_default: "auto" | "raw" | "preagg" | string;
   ops_metrics_interval_seconds: number;
 
-  // Claude Code version check
+  per_request_zero_usage_policy?: PerRequestZeroUsagePolicy;
   balance_merge_settlement_enabled: boolean;
   balance_merge_settlement_user_ids: number[];
   min_claude_code_version: string;
@@ -1074,6 +1084,7 @@ export interface UpdateSettingsRequest {
   ops_realtime_monitoring_enabled?: boolean;
   ops_query_mode_default?: "auto" | "raw" | "preagg" | string;
   ops_metrics_interval_seconds?: number;
+  per_request_zero_usage_policy?: PerRequestZeroUsagePolicy;
   balance_merge_settlement_enabled?: boolean;
   balance_merge_settlement_user_ids?: number[];
   min_claude_code_version?: string;

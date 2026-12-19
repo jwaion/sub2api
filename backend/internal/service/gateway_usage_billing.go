@@ -1039,7 +1039,17 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 		}
 	}
 
-	if subscription == nil && result.ImageCount == 0 && result.AudioUsage == nil && result.SearchCount == 0 && result.CacheStorageTokenHours == 0 && !result.ProbePenaltyEligible && s.resolver != nil {
+	var chargeAudit *PerRequestZeroUsageAudit
+	if !result.ImageEndpoint && result.ImageCount == 0 && result.AudioUsage == nil && result.SearchCount == 0 &&
+		result.CacheStorageTokenHours == 0 && !result.ProbePenaltyEligible && result.ProbePenalty == nil &&
+		result.Usage.compactionBillingTotals() == (UsageTokens{}) && result.Usage.thinkingTokens == 0 && result.Usage.promptTotalTokens == 0 {
+		v := perRequestVerifier{s.settingService, s.cfg, s.httpUpstream, s.validateUpstreamBaseURL}
+		chargeAudit = v.apply(ctx, cost, perRequestZeroInput{
+			account: account, model: upstreamSentModel(result.Model, result.UpstreamModel),
+			first: result.FirstTokenMs != nil, disconnected: result.ClientDisconnect,
+		})
+	}
+	if !chargeAudit.waived() && subscription == nil && result.ImageCount == 0 && result.AudioUsage == nil && result.SearchCount == 0 && result.CacheStorageTokenHours == 0 && !result.ProbePenaltyEligible && s.resolver != nil {
 		multiplier = applyUsageDiscount(ctx, s.usageLogRepo, s.cfg, apiKey, user, account, pricingAt, cost, multiplier, func() bool { return s.resolveChannelPricing(ctx, billingModel, apiKey) != nil })
 	}
 
@@ -1087,7 +1097,10 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 
 	// 计算账号统计定价费用（使用最终上游模型匹配自定义规则）。纯存储费不是一次模型请求，
 	// 账号统计成本回落 total_cost（官方存储价）。
-	if apiKey.GroupID != nil && !isCacheStorageOnlyResult(result) {
+	if chargeAudit.verified() {
+		usageLog.SLAExcluded = true
+		usageLog.AccountStatsCost = new(float64)
+	} else if apiKey.GroupID != nil && !isCacheStorageOnlyResult(result) {
 		applyAccountStatsCostWithTurns(ctx, usageLog, s.channelService, s.billingService,
 			account.ID, *apiKey.GroupID, result.UpstreamModel, result.Model,
 			// Anthropic's input_tokens excludes cache_read and cache_creation (billed separately);
@@ -1102,6 +1115,7 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 	captureGatewayProcurementCost(usageLog, account)
 	if usageLog.ProcurementCostSnapshot != nil {
 		usageLog.ProcurementCostSnapshot.AnthropicStream = result.AnthropicStream
+		usageLog.ProcurementCostSnapshot.PerRequestZeroUsage = chargeAudit
 	}
 	simpleModeKeyRateLimitOnly := simpleModeKeyRateLimitBillingEnabled(s.cfg, apiKey)
 	if s.cfg != nil && s.cfg.RunMode == config.RunModeSimple && !simpleModeKeyRateLimitOnly {

@@ -967,6 +967,9 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 	result.CyberSessionIdentityStrictEnabled = settings[SettingKeyCyberSessionIdentityStrictEnabled] == "true"
 
 	result.BalanceMergeSettlementEnabled, result.BalanceMergeSettlementUserIDs = s.balanceMergeFromValues(settings)
+	rawPolicy, configured := settings[SettingKeyPerRequestZeroUsagePolicy]
+	policy := s.perRequestZeroUsageFromValue(rawPolicy, configured)
+	result.PerRequestZeroUsagePolicy = &policy
 
 	// Claude Code version check
 	result.MinClaudeCodeVersion = settings[SettingKeyMinClaudeCodeVersion]

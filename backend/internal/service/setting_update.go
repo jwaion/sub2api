@@ -95,6 +95,10 @@ func (s *SettingService) UpdateSettingsWithAuthSourceDefaultsOmitting(ctx contex
 // it omitted, so in that case the caches are rebuilt from storage rather than
 // from the request struct.
 func (s *SettingService) refreshCachedSettingsAfterWrite(ctx context.Context, settings *SystemSettings, omitted OmittedSettingKeys) {
+	if _, skipped := omitted[SettingKeyPerRequestZeroUsagePolicy]; !skipped && settings.PerRequestZeroUsagePolicy != nil {
+		// A fresh marker also invalidates a read that started before this write.
+		s.perRequestZeroUsageCache.Store(&cachedPerRequestZeroUsagePolicy{})
+	}
 	if len(omitted) == 0 {
 		s.refreshCachedSettings(settings)
 		return
@@ -605,6 +609,20 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 		return nil, err
 	}
 	updates[SettingKeyBalanceMergeSettlementUserIDs] = string(mergeUserIDsJSON)
+
+	if settings.PerRequestZeroUsagePolicy != nil {
+		policy := *settings.PerRequestZeroUsagePolicy
+		if err := policy.normalize(); err != nil {
+			return nil, err
+		}
+		policy.Configured = true
+		data, err := json.Marshal(policy)
+		if err != nil {
+			return nil, err
+		}
+		settings.PerRequestZeroUsagePolicy = &policy
+		updates[SettingKeyPerRequestZeroUsagePolicy] = string(data)
+	}
 
 	updates[SettingKeyMinClaudeCodeVersion] = settings.MinClaudeCodeVersion
 	updates[SettingKeyMaxClaudeCodeVersion] = settings.MaxClaudeCodeVersion

@@ -262,6 +262,8 @@ type UpdateSettingsRequest struct {
 	BalanceMergeSettlementEnabled *bool    `json:"balance_merge_settlement_enabled"`
 	BalanceMergeSettlementUserIDs *[]int64 `json:"balance_merge_settlement_user_ids"`
 
+	PerRequestZeroUsagePolicy *service.PerRequestZeroUsagePolicy `json:"per_request_zero_usage_policy"`
+
 	MinClaudeCodeVersion string `json:"min_claude_code_version"`
 	MaxClaudeCodeVersion string `json:"max_claude_code_version"`
 
@@ -661,6 +663,10 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	}
 	auditReq := settingsAuditRequest(req)
 	omitted := omittedSettingKeys(sentFields)
+	if _, sent := sentFields[service.SettingKeyPerRequestZeroUsagePolicy]; sent && req.PerRequestZeroUsagePolicy == nil {
+		response.BadRequest(c, "per_request_zero_usage_policy must be an object")
+		return
+	}
 	if _, sent := sentFields[service.SettingKeyBalanceMergeSettlementUserIDs]; sent && req.BalanceMergeSettlementUserIDs == nil {
 		response.BadRequest(c, "balance_merge_settlement_user_ids must be a JSON array")
 		return
@@ -675,6 +681,9 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
+	}
+	if policy := req.PerRequestZeroUsagePolicy; policy != nil && policy.FinalDebitHeaders == nil && previousSettings.PerRequestZeroUsagePolicy != nil {
+		policy.FinalDebitHeaders = previousSettings.PerRequestZeroUsagePolicy.FinalDebitHeaders
 	}
 	previousAuthSourceDefaults, err := h.settingService.GetAuthSourceDefaultSettings(c.Request.Context())
 	if err != nil {
@@ -1957,6 +1966,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		FallbackModelAntigravity:               req.FallbackModelAntigravity,
 		EnableIdentityPatch:                    req.EnableIdentityPatch,
 		IdentityPatchPrompt:                    req.IdentityPatchPrompt,
+		PerRequestZeroUsagePolicy:              req.PerRequestZeroUsagePolicy,
 		BalanceMergeSettlementEnabled: func() bool {
 			if req.BalanceMergeSettlementEnabled != nil {
 				return *req.BalanceMergeSettlementEnabled
@@ -2963,6 +2973,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		OpsMetricsIntervalSeconds:                              updatedSettings.OpsMetricsIntervalSeconds,
 		BalanceMergeSettlementEnabled:                          updatedSettings.BalanceMergeSettlementEnabled,
 		BalanceMergeSettlementUserIDs:                          updatedSettings.BalanceMergeSettlementUserIDs,
+		PerRequestZeroUsagePolicy:                              updatedSettings.PerRequestZeroUsagePolicy,
 		MinClaudeCodeVersion:                                   updatedSettings.MinClaudeCodeVersion,
 		MaxClaudeCodeVersion:                                   updatedSettings.MaxClaudeCodeVersion,
 		AllowUngroupedKeyScheduling:                            updatedSettings.AllowUngroupedKeyScheduling,

@@ -6,15 +6,16 @@ import "github.com/Wei-Shaw/sub2api/internal/domain"
 // charge and account debit multiplier. A nil CostMultiplier means unknown, not
 // zero. A nil snapshot denotes usage recorded before capture was available.
 type ProcurementCostSnapshot struct {
-	AnthropicStream *AnthropicStreamAudit `json:"anthropic_stream,omitempty"`
-	Version         int                   `json:"version"`
-	AccountType     string                `json:"account_type"`
-	Provider        string                `json:"provider"`
-	TargetPlatform  string                `json:"target_platform"`
-	Basis           string                `json:"basis"`
-	TokenBasis      string                `json:"token_basis,omitempty"`
-	ImagePrices     map[string]float64    `json:"image_prices,omitempty"`
-	CostMultiplier  *float64              `json:"cost_multiplier,omitempty"`
+	PerRequestZeroUsage *PerRequestZeroUsageAudit `json:"per_request_zero_usage,omitempty"`
+	AnthropicStream     *AnthropicStreamAudit     `json:"anthropic_stream,omitempty"`
+	Version             int                       `json:"version"`
+	AccountType         string                    `json:"account_type"`
+	Provider            string                    `json:"provider"`
+	TargetPlatform      string                    `json:"target_platform"`
+	Basis               string                    `json:"basis"`
+	TokenBasis          string                    `json:"token_basis,omitempty"`
+	ImagePrices         map[string]float64        `json:"image_prices,omitempty"`
+	CostMultiplier      *float64                  `json:"cost_multiplier,omitempty"`
 }
 
 func captureGatewayProcurementCost(log *UsageLog, account *Account) {

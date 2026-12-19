@@ -432,9 +432,11 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 			}
 			sessionID := service.ExtractClientSessionID(c)
 			cyberBlocked := service.GetOpsCyberPolicy(c) != nil
+			chatRetried := switchCount != 0 || len(sameAccountRetryCount) != 0
 			h.submitOpenAIUsageRecordTask(c.Request.Context(), res, func(ctx context.Context) {
 				if err := h.gatewayService.RecordUsage(ctx, &service.OpenAIRecordUsageInput{
 					Result:             res,
+					ChatRetried:        chatRetried,
 					APIKey:             apiKey,
 					User:               apiKey.User,
 					Account:            account,
