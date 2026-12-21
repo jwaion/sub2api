@@ -104,3 +104,20 @@ func TestPerRequestZeroUsagePolicyAdminHeaderRules(t *testing.T) {
 	require.Equal(t, http.StatusOK, put().Code)
 	require.JSONEq(t, `{"mode":"verified_only","final_receipt_sites":[],"final_debit_headers":[]}`, repo.values[key])
 }
+
+func TestSettingsModelPlazaAndZeroUsageIndependentUpdates(t *testing.T) {
+	const key = service.SettingKeyPerRequestZeroUsagePolicy
+	const original = `{"mode":"verified_only","final_receipt_sites":[],"final_debit_headers":[{"site":"https://upstream.example","request_id_header":"X-Request-Id","debit_header":"X-Cost"}]}`
+	h, repo := newStepUpSwitchTestHandler(t, map[string]string{key: original})
+	rec := doUpdateSettings(t, h, map[string]any{"model_plaza_mode": "v2", "model_plaza_performance_enabled": true}, nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NotContains(t, repo.lastUpdates, key)
+	require.JSONEq(t, original, repo.values[key])
+
+	// Older clients omit both the header rules and the new plaza fields.
+	rec = doUpdateSettings(t, h, map[string]any{key: map[string]any{"mode": "zero_text", "final_receipt_sites": []string{}}}, nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, "v2", repo.values[service.SettingKeyModelPlazaMode])
+	require.Equal(t, "true", repo.values[service.SettingKeyModelPlazaPerformanceEnabled])
+	require.JSONEq(t, `{"mode":"zero_text","final_receipt_sites":[],"final_debit_headers":[{"site":"https://upstream.example","request_id_header":"X-Request-Id","debit_header":"X-Cost"}]}`, repo.values[key])
+}

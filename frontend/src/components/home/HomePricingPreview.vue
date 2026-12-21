@@ -259,26 +259,40 @@ function resolveVendor(model: PlazaModel, groupPlatform: string): string {
   return VENDOR_BY_PLATFORM[model.platform] || VENDOR_BY_PLATFORM[groupPlatform] || model.platform || groupPlatform
 }
 
+interface PreviewPrice {
+  value: number
+  symbol: '$' | '¥'
+  channel: boolean
+}
+
 function extractTokenPrice(
   model: PlazaModel,
   group: ModelPlazaGroup,
   field: 'input_price' | 'cache_read_price' | 'output_price'
-): number | null {
+): PreviewPrice | null {
   const multiplier = group.user_rate_multiplier ?? group.rate_multiplier ?? 1
   const channelPrice = model.pricing?.[field] ?? model.pricing?.intervals?.[0]?.[field] ?? null
   if (typeof channelPrice === 'number' && Number.isFinite(channelPrice)) {
-    return channelPrice * multiplier
+    return { value: channelPrice * multiplier, symbol: '$', channel: true }
   }
   const officialPrice = model.official_pricing?.[field] ?? model.official_pricing?.intervals?.[0]?.[field] ?? null
   if (typeof officialPrice === 'number' && Number.isFinite(officialPrice)) {
-    return officialPrice
+    return { value: officialPrice, symbol: model.official_pricing?.currency === 'CNY' ? '¥' : '$', channel: false }
   }
   return null
 }
 
-function formatUsdMillion(value: number | null): string {
-  if (value == null || !Number.isFinite(value)) return '—'
-  return formatScaled(value, 1_000_000, 2, '$')
+function formatMillion(price: PreviewPrice | null): string {
+  if (!price || !Number.isFinite(price.value)) return '—'
+  return formatScaled(price.value, 1_000_000, 2, price.symbol)
+}
+
+function preferInput(next: PreviewPrice | null, current: PreviewPrice | null): boolean {
+  if (!next) return false
+  if (!current) return true
+  // Never rank a reference quote ahead of a payable price or compare different currencies.
+  if (next.channel !== current.channel) return next.channel
+  return next.symbol === current.symbol && next.value < current.value
 }
 
 const previewRows = computed<PricingPreviewRow[]>(() => {
@@ -287,9 +301,9 @@ const previewRows = computed<PricingPreviewRow[]>(() => {
   // Deduplicate by model name, keeping the entry with the lowest paid input price.
   const bestByName = new Map<string, {
     vendor: string
-    input: number | null
-    cache: number | null
-    output: number | null
+    input: PreviewPrice | null
+    cache: PreviewPrice | null
+    output: PreviewPrice | null
   }>()
 
   for (const { group, model } of allLiveModels.value) {
@@ -299,7 +313,7 @@ const previewRows = computed<PricingPreviewRow[]>(() => {
     if (input == null && output == null) continue
 
     const prev = bestByName.get(model.name)
-    if (!prev || (input != null && (prev.input == null || input < prev.input))) {
+    if (!prev || preferInput(input, prev.input)) {
       bestByName.set(model.name, {
         vendor: resolveVendor(model, group.platform),
         input,
@@ -338,9 +352,9 @@ const previewRows = computed<PricingPreviewRow[]>(() => {
   return selected.map(([name, info]) => ({
     name,
     vendor: info.vendor,
-    inputPrice: formatUsdMillion(info.input),
-    cacheInputPrice: formatUsdMillion(info.cache),
-    outputPrice: formatUsdMillion(info.output)
+    inputPrice: formatMillion(info.input),
+    cacheInputPrice: formatMillion(info.cache),
+    outputPrice: formatMillion(info.output)
   }))
 })
 </script>
