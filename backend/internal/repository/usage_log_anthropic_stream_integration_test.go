@@ -3,6 +3,8 @@
 package repository
 
 import (
+	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 	"testing"
 	"time"
 
@@ -137,4 +139,104 @@ func TestUsageLogAnthropicStreamRecoverySettlesOnce(t *testing.T) {
 	require.Equal(t, 100-charge, balance)
 	require.Equal(t, charge, quota)
 	require.Equal(t, 1, logs)
+}
+
+func TestClaudeDrainGuardsTeamDepositUntilSettlement(t *testing.T) {
+	ctx := t.Context()
+	bill, cmd, usage, _ := durableBillingFixture(t)
+	team := enableDepositTeam(t, bill.db, cmd.UserID)
+	r := &teamRepository{db: bill.db}
+	cmd.FundingLeaseID = uuid.NewString()
+	id := cmd.FundingLeaseID
+	started, err := r.BeginPersonalTransferLease(ctx, cmd.UserID, id, service.PersonalLeaseOrigin{})
+	require.NoError(t, err)
+	require.True(t, started)
+	preview := func() *service.TeamDepositPreview {
+		p, err := r.PreviewTeamDeposit(ctx, team, cmd.UserID)
+		require.NoError(t, err)
+		return p
+	}
+	require.Equal(t, 99.0, preview().Available)
+	require.ErrorIs(t, r.ProtectClaudeDrain(ctx, cmd.UserID+1, id), service.ErrBillingServiceUnavailable)
+	require.NoError(t, r.ProtectClaudeDrain(ctx, cmd.UserID, id))
+	require.NoError(t, r.ProtectClaudeDrain(ctx, cmd.UserID, id))
+	ref := uuid.NewString()
+	deposit := func(amount string) (*service.TeamWalletTransferResult, error) {
+		return r.DepositToTeamAtomic(ctx, team, cmd.UserID, decimal.RequireFromString(amount), ref, "")
+	}
+	blocked := func() {
+		p := preview()
+		require.True(t, p.ClaudeDrainPending)
+		require.Zero(t, p.Available)
+		_, err := deposit("99")
+		require.ErrorIs(t, err, service.ErrTeamUnsettledPersonalBilling)
+	}
+	blocked()
+	require.NoError(t, r.EstimatePersonalTransfer(ctx, cmd.UserID, id, decimal.NewFromInt(1)))
+	blocked()
+	require.NoError(t, r.MarkPersonalTransferUncertain(ctx, id))
+	blocked()
+	const cost = 2.112
+	cmd.OutputTokens, cmd.BalanceCost, cmd.APIKeyQuotaCost = 128000, cost, cost
+	usage.Platform, usage.Stream = service.PlatformAnthropic, true
+	usage.InputTokens, usage.OutputTokens = 0, 128000
+	usage.OutputCost, usage.TotalCost, usage.RateMultiplier, usage.ActualCost = 1.92, 1.92, 1.1, cost
+	before := service.AnthropicStreamSnapshot{Any: true, OutputKnown: true, Usage: service.ClaudeUsage{OutputTokens: 1}}
+	final := before
+	final.Final, final.DeltaOutput, final.Usage.OutputTokens = true, true, 128000
+	usage.ProcurementCostSnapshot = &service.ProcurementCostSnapshot{Version: 2, Basis: "account_usage", AnthropicStream: &service.AnthropicStreamAudit{
+		Status: "recovered", DisconnectReason: "client_context", EndReason: "final_usage", BeforeDisconnect: &before, Observed: final,
+	}}
+	for i := range 2 {
+		res, err := bill.ApplyUsage(ctx, &cmd, &usage)
+		require.NoError(t, err)
+		require.Equal(t, i == 0, res.Result.Applied)
+		require.Equal(t, 128000, res.Event.Usage.OutputTokens)
+	}
+	p := preview()
+	require.False(t, p.ClaudeDrainPending)
+	require.Zero(t, p.Active)
+	require.Equal(t, 97.888, p.Balance)
+	require.Equal(t, 97.888, p.Available)
+	_, err = deposit("99")
+	require.ErrorIs(t, err, service.ErrTeamUserInsufficientFunds)
+	for i := range 2 {
+		res, err := deposit("97.888")
+		require.NoError(t, err)
+		require.Equal(t, i == 1, res.IdempotentReplay)
+	}
+	require.Zero(t, preview().Balance)
+	var wallet, quota float64
+	var rows int
+	require.NoError(t, bill.db.QueryRowContext(ctx, `SELECT (SELECT balance FROM teams WHERE id=$1), (SELECT quota_used FROM api_keys WHERE id=$2), (SELECT count(*) FROM usage_logs WHERE api_key_id=$2 AND request_id=$3)`, team, cmd.APIKeyID, cmd.RequestID).Scan(&wallet, &quota, &rows))
+	require.Equal(t, 97.888, wallet)
+	require.Equal(t, cost, quota)
+	require.Equal(t, 1, rows)
+}
+
+func TestClaudeDrainDepositScope(t *testing.T) {
+	ctx := t.Context()
+	db, team, user, _ := teamBillingFixture(t)
+	r := &teamRepository{db: db}
+	begin := func() string {
+		id := uuid.NewString()
+		ok, err := r.BeginPersonalTransferLease(ctx, user, id, service.PersonalLeaseOrigin{})
+		require.NoError(t, err)
+		require.True(t, ok)
+		return id
+	}
+	ordinary, drain, sub := begin(), begin(), begin()
+	require.NoError(t, r.ReservePersonalTransfer(ctx, user, sub, decimal.Zero))
+	require.NoError(t, r.ProtectClaudeDrain(ctx, user, sub))
+	require.NoError(t, r.ProtectClaudeDrain(ctx, user, drain))
+	p, err := r.PreviewTeamDeposit(ctx, team, user)
+	require.NoError(t, err)
+	require.True(t, p.ClaudeDrainPending)
+	require.NoError(t, r.EndPersonalTransferLease(ctx, drain))
+	p, err = r.PreviewTeamDeposit(ctx, team, user)
+	require.NoError(t, err)
+	require.False(t, p.ClaudeDrainPending)
+	require.Equal(t, 99.0, p.Available)
+	require.NoError(t, r.EndPersonalTransferLease(ctx, ordinary))
+	require.NoError(t, r.EndPersonalTransferLease(ctx, sub))
 }

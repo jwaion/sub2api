@@ -48,10 +48,28 @@ func (w *drainDeliveryProbe) FlushError() error {
 	return service.FlushGatewayResponse(w.ResponseWriter)
 }
 
+type drainDepositRepo struct {
+	depositHandlerRepo
+	protected string
+}
+
+func (r *drainDepositRepo) ProtectClaudeDrain(_ context.Context, _ int64, id string) error {
+	r.protected = id
+	return nil
+}
+
 // Exercise two actual HTTP connections, the ordinary API-key scheduler, Redis
 // admission and the usage worker. The provider cannot emit its final usage
 // until the handler's original request context has observed the disconnect.
 func TestMessagesAnthropicDisconnectDrainHTTP(t *testing.T) {
+	testMessagesAnthropicDisconnectDrainHTTP(t, false)
+}
+
+func TestMessagesAnthropicDisconnectDrainHTTPPersonalLease(t *testing.T) {
+	testMessagesAnthropicDisconnectDrainHTTP(t, true)
+}
+
+func testMessagesAnthropicDisconnectDrainHTTP(t *testing.T, personal bool) {
 	gin.SetMode(gin.TestMode)
 	for _, tc := range []struct {
 		name   string
@@ -221,6 +239,11 @@ func TestMessagesAnthropicDisconnectDrainHTTP(t *testing.T) {
 			defer shutdown()
 			var lost bool
 			var delivery drainDeliveryProbe
+			teamRepo := &drainDepositRepo{}
+			keys := &service.APIKeyService{}
+			if personal {
+				keys.SetCollaboration(service.NewTeamService(teamRepo, nil, nil, service.NewSettingService(&depositHandlerSettings{}, nil)), nil)
+			}
 			gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				defer close(finished)
 				context.AfterFunc(r.Context(), func() { close(disconnected) })
@@ -240,6 +263,12 @@ func TestMessagesAnthropicDisconnectDrainHTTP(t *testing.T) {
 				c, _ := gin.CreateTestContext(w)
 				delivery = drainDeliveryProbe{ResponseWriter: c.Writer, client: r.Context()}
 				c.Writer = &delivery
+				ctx, finish, err := keys.BeginTeamRequest(ctx, &service.APIKey{ID: keyID, UserID: userID})
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer finish()
 				c.Request = r.WithContext(ctx)
 				c.Set(string(middleware.ContextKeyAPIKey), &service.APIKey{ID: keyID, UserID: userID, ConcurrencyLimit: keyLimit, GroupID: &groupID, Group: group, User: &service.User{ID: userID, Balance: 100}})
 				c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: userID, Concurrency: 1})
@@ -304,6 +333,11 @@ func TestMessagesAnthropicDisconnectDrainHTTP(t *testing.T) {
 			}
 			workers.Stop()
 			require.EqualValues(t, 1, posts.Load())
+			if personal && tc.budget > 0 {
+				require.NotEmpty(t, teamRepo.protected)
+			} else {
+				require.Empty(t, teamRepo.protected)
+			}
 			require.Zero(t, delivery.lateWrites, "no body, heartbeat or error frames may be sent to the departed client")
 			require.Equal(t, tc.name == "lease_lost", lost)
 			checkSlots(0)
@@ -319,6 +353,9 @@ func TestMessagesAnthropicDisconnectDrainHTTP(t *testing.T) {
 			require.Len(t, ledger.commands, 1)
 			require.Len(t, usage.created, 1)
 			cmd, row := ledger.commands[0], <-usage.created
+			if personal && tc.budget > 0 {
+				require.Equal(t, teamRepo.protected, cmd.FundingLeaseID)
+			}
 			require.Equal(t, "client:fixture-request", cmd.RequestID)
 			require.Equal(t, cmd.RequestID, row.RequestID)
 			require.NotNil(t, row.UpstreamRequestID)

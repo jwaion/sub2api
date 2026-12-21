@@ -77,7 +77,9 @@ export interface TeamDepositPreview {
   pending_debits: number
   reserved_amount: number
   available: number
-  waiting_limit?: number
+  estimated_amount?: number
+  claude_drain_pending?: boolean
+  billing_mismatch?: boolean
   active_requests: number
   waiting_requests: number
   review_requests: number
@@ -333,7 +335,6 @@ export interface CreateTeamInvitationRequest {
 
 export interface TeamWalletDepositRequest {
   amount: number
-  wait_for_settlement?: boolean
   ref_id?: string
   note?: string
   password?: string
