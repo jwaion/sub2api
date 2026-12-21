@@ -926,7 +926,7 @@ func TestAPIContracts(t *testing.T) {
                     "balance_merge_settlement_enabled": false,
                     "balance_merge_settlement_user_ids": [],
 						"per_request_zero_usage_policy": {
-							"mode": "verified_only",
+							"mode": "review_failed",
 							"final_receipt_sites": [],
 							"final_debit_headers": []
 						},
@@ -1434,7 +1434,7 @@ func TestAPIContracts(t *testing.T) {
                     "balance_merge_settlement_enabled": false,
                     "balance_merge_settlement_user_ids": [],
 					"per_request_zero_usage_policy": {
-						"mode": "verified_only",
+						"mode": "review_failed",
 						"final_receipt_sites": [],
 						"final_debit_headers": []
 					},

@@ -555,6 +555,7 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 						wroteFallback = h.ensureForwardErrorResponse(c, streamStarted)
 					}
 				}
+				recordBillingFailure(c, switchCount, sameAccountRetryCount[account.ID])
 				reqLog.Warn("openai_chat_completions.forward_failed",
 					zap.Int64("account_id", account.ID),
 					zap.Bool("fallback_error_response_written", wroteFallback),

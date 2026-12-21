@@ -12,15 +12,18 @@ import (
 // PerRequestZeroUsageAudit records the decision without exposing supplier
 // credentials, response data or a customer's prompts.
 type PerRequestZeroUsageAudit struct {
-	Mode      string `json:"mode"`
-	Decision  string `json:"decision"`
-	Failure   string `json:"failure,omitempty"`
-	RequestID string `json:"request_id,omitempty"`
-	Source    string `json:"source,omitempty"`
-	Receipt   string `json:"receipt,omitempty"`
-	StartedAt int64  `json:"started_at,omitempty"`
-	EndedAt   int64  `json:"ended_at,omitempty"`
-	Waived    bool   `json:"waived"`
+	Mode           string                 `json:"mode"`
+	Decision       string                 `json:"decision"`
+	Failure        string                 `json:"failure,omitempty"`
+	RequestID      string                 `json:"request_id,omitempty"`
+	Source         string                 `json:"source,omitempty"`
+	Receipt        string                 `json:"receipt,omitempty"`
+	StartedAt      int64                  `json:"started_at,omitempty"`
+	EndedAt        int64                  `json:"ended_at,omitempty"`
+	Waived         bool                   `json:"waived"`
+	Attempts       []NewAPIRequestAttempt `json:"attempts,omitempty"`
+	Review         *NewAPIReceiptReview   `json:"review,omitempty"`
+	TrustedReceipt bool                   `json:"trusted_receipt,omitempty"`
 }
 
 func (a *PerRequestZeroUsageAudit) verified() bool {
@@ -38,7 +41,9 @@ type perRequestVerifier struct {
 type perRequestZeroInput struct {
 	account                                  *Account
 	model                                    string
+	path                                     string
 	failure                                  string
+	review                                   bool
 	first, output, disconnected, retried, ws bool
 }
 
@@ -71,6 +76,8 @@ func (s perRequestVerifier) apply(ctx context.Context, cost *CostBreakdown, in p
 	}
 	if e.failed && !e.complete {
 		audit.Failure = "upstream_error"
+	} else if policy.Mode == PerRequestZeroUsageModeReviewFailed && e.badGatewayAttempts > 0 && e.eof && !e.complete && audit.Failure == "" && !e.uncertain && !e.output && !in.first && !in.output {
+		audit.Failure = "missing_terminal"
 	}
 	// A role-only frame can start legacy TTFT. Trust a completely parsed body
 	// over that timing metric, and retain the latter as a fallback for other paths.
@@ -85,6 +92,15 @@ func (s perRequestVerifier) apply(ctx context.Context, cost *CostBreakdown, in p
 		audit.Waived = true
 	case actual:
 		audit.Decision = "output_observed"
+	case policy.Mode == PerRequestZeroUsageModeReviewFailed && e.badGatewayAttempts > 0 && !in.first &&
+		audit.Failure != "" && !e.complete && !in.disconnected && !in.ws && !policy.usesDebitHeader(in.account):
+		site := canonicalFinalReceiptSite(in.account.GetCredential("base_url"))
+		if e.newAPI || slices.Contains(policy.FinalReceiptSites, site) || in.account.GetCredential(GatewayUpstreamKindCredentialKey) == "new_api" {
+			audit.prepareReview(in, e, site)
+			audit.TrustedReceipt = !retried && slices.Contains(policy.FinalReceiptSites, site) && e.endpoint == site+in.path
+		} else {
+			audit.Decision = "no_receipt_source"
+		}
 	case policy.Mode == PerRequestZeroUsageModeZeroText && (e.attempts == 0 || (!e.eof && !e.failed && !e.complete && in.failure == "")):
 		audit.Decision = "unverified"
 	case !failure && policy.Mode != PerRequestZeroUsageModeZeroText:

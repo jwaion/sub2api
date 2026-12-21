@@ -111,6 +111,7 @@ type UsageRecordWorkerPool struct {
 	autoScaleCooldown     time.Duration
 	lastScaleNanos        atomic.Int64
 	autoScaleCancel       context.CancelFunc
+	billingRecoveryCtx    context.Context
 	billingRecoveryCancel context.CancelFunc
 	lifecycleWg           sync.WaitGroup
 	stopOnce              sync.Once

@@ -113,6 +113,18 @@ func applyDurableUsageBilling(ctx context.Context, repo DurableUsageBillingRepos
 	key := UsageBillingEventKey{RequestID: cmd.RequestID, APIKeyID: cmd.APIKeyID}
 	direct, upstream := repo.(UsageSettlementRepository)
 	if upstream {
+		if pendingReceiptAudit(usage) != nil && receiptAccount(p.Account) && (cmd.BalanceCost == usage.ActualCost || cmd.SubscriptionCost == usage.ActualCost) {
+			cmd.ReviewAccountFingerprint = NewAPIAccountFingerprint(p.Account)
+			if err := repo.StageUsageBilling(ctx, cmd, usage); err != nil {
+				return false, err
+			}
+			// The staged liability now owns the funding reservation.
+			TeamRequestFromContext(ctx).Hold()
+			if deps.deferredService != nil {
+				deps.deferredService.ScheduleLastUsedUpdate(p.Account.ID)
+			}
+			return false, nil
+		}
 		recovered, err = direct.ApplyUsage(ctx, cmd, usage)
 		created = recovered != nil && recovered.Result.Applied
 	} else {
@@ -200,6 +212,7 @@ func ProvideUsageRecordWorkerPool(cfg *config.Config, billing UsageBillingReposi
 		return p
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	p.billingRecoveryCtx = ctx
 	p.billingRecoveryCancel = cancel
 	p.startBalanceSettlements(ctx, cfg, billing, cache, settings)
 	p.lifecycleWg.Add(1)

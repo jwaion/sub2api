@@ -29,6 +29,12 @@ type perRequestEvidence struct {
 	credential                                             [32]byte
 	headers, trailers                                      http.Header
 	policy                                                 *PerRequestZeroUsagePolicy
+	// Only prior, authenticated 429s on the same account can precede a
+	// missing-log review. A gap cannot be repaired using the last request ID.
+	rejections         []NewAPIRequestAttempt
+	status             int
+	badGatewayAttempts int
+	newAPI             bool
 }
 
 func WithPerRequestObservation(ctx context.Context, settings ...*SettingService) context.Context {
@@ -89,9 +95,20 @@ func ObservePerRequestUpstream(req *http.Request, accountID int64) func(*http.Re
 	}
 	attempt := prev.attempts + 1
 	o.evidence = perRequestEvidence{attempts: attempt, accountID: accountID, started: time.Now(), output: prev.output, tool: prev.tool, policy: prev.policy}
+	if accountID > 0 && prev.accountID == accountID && prev.status == http.StatusTooManyRequests &&
+		req.URL != nil && prev.endpoint == req.URL.Scheme+"://"+req.URL.Host+req.URL.EscapedPath() && prev.requestID != "" && prev.attempts == len(prev.rejections)+1 &&
+		prev.attempts <= maxReceiptRetries && prev.credential == sha256.Sum256([]byte(upstreamReceiptKey(req.Header))) {
+		o.evidence.rejections = append(prev.rejections, NewAPIRequestAttempt{
+			RequestID: prev.requestID, StartedAt: prev.started.Unix(), Status: prev.status,
+		})
+	}
 	o.mu.Unlock()
 	return func(resp *http.Response) {
-		if resp == nil || resp.Body == nil || resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if resp == nil || resp.Body == nil {
+			return
+		}
+		rejected := resp.StatusCode == http.StatusTooManyRequests
+		if !rejected && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
 			return
 		}
 		id := newAPIResponseID(resp.Header)
@@ -103,6 +120,8 @@ func ObservePerRequestUpstream(req *http.Request, accountID int64) func(*http.Re
 			return
 		}
 		e.stream = stream
+		e.status = resp.StatusCode
+		e.newAPI = len(resp.Header.Values("X-New-Api-Version")) > 0 || len(resp.Header.Values("X-Oneapi-Request-Id")) > 0
 		if req.URL != nil && req.URL.Scheme == "https" && req.URL.User == nil && (req.Host == "" || strings.EqualFold(req.Host, req.URL.Host)) &&
 			(resp.Request == nil || (resp.Request.Response == nil && resp.Request.URL != nil && resp.Request.URL.String() == req.URL.String())) {
 			e.endpoint = req.URL.Scheme + "://" + req.URL.Host + req.URL.EscapedPath()
@@ -112,6 +131,9 @@ func ObservePerRequestUpstream(req *http.Request, accountID int64) func(*http.Re
 				e.credential = sha256.Sum256([]byte(key))
 				e.requestID = id
 			}
+		}
+		if rejected {
+			return
 		}
 		b := &perRequestObservedBody{ReadCloser: resp.Body, obs: o, attempt: attempt, stream: stream, resp: resp, sent: req.Header}
 		b.parsed.inspectTools = e.policy != nil && e.policy.Mode == PerRequestZeroUsageModeAlwaysFree
@@ -203,4 +225,15 @@ func (b *perRequestObservedBody) Read(p []byte) (int, error) {
 		b.obs.mu.Unlock()
 	}
 	return n, err
+}
+
+// RecordBillingBadGateway is called by the handler only after committing a 502.
+// Keep the handler retry count independent from transport observations so a
+// missing dispatch cannot be inferred to be a single successful lookup.
+func RecordBillingBadGateway(ctx context.Context, retries int) {
+	if o := perRequestObservationFrom(ctx); o != nil && retries >= 0 {
+		o.mu.Lock()
+		o.evidence.badGatewayAttempts = retries + 1
+		o.mu.Unlock()
+	}
 }

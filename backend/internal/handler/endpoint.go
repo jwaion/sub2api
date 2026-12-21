@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"net/http"
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -396,4 +397,12 @@ func shouldUseAntigravityCompat(account *service.Account) bool {
 	return account != nil &&
 		account.Platform == service.PlatformAntigravity &&
 		account.Type == service.AccountTypeOAuth
+}
+
+// Snapshot the downstream result synchronously. A 200 with an in-stream
+// failure, cancelled request or cross-account failover is not a clean 502.
+func recordBillingFailure(c *gin.Context, switches, retries int) {
+	if switches == 0 && c.Writer.Written() && c.Writer.Status() == http.StatusBadGateway && c.Request.Context().Err() == nil {
+		service.RecordBillingBadGateway(c.Request.Context(), retries)
+	}
 }

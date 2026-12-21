@@ -432,7 +432,7 @@ export function deriveWeChatConnectStoredMode(
 }
 
 export interface PerRequestZeroUsagePolicy {
-  mode: "zero_text" | "verified_only" | "always_free";
+  mode: "review_failed" | "zero_text" | "verified_only" | "always_free";
   final_receipt_sites: string[];
   final_debit_headers?: Array<{
     site: string;

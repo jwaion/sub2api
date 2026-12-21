@@ -466,6 +466,8 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		v := perRequestVerifier{s.settingService, s.cfg, s.httpUpstream, s.validateUpstreamBaseURL}
 		chargeAudit = v.apply(ctx, cost, perRequestZeroInput{
 			account: account, model: upstreamSentModel(result.Model, result.UpstreamModel),
+			review:  result.HeaderTimeoutRetries == 0 && receiptReviewStore(s.usageBillingRepo) != nil,
+			path:    input.UpstreamEndpoint,
 			failure: result.chatFailureBeforeOutput, first: result.FirstTokenMs != nil, output: result.FirstActualContentMs != nil,
 			disconnected: result.ClientDisconnect, retried: input.ChatRetried || result.HeaderTimeoutRetries != 0, ws: result.OpenAIWSMode,
 		})

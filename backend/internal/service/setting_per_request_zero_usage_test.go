@@ -23,7 +23,7 @@ func TestPerRequestZeroUsagePolicyCacheAndOverride(t *testing.T) {
 	require.Equal(t, 1, repo.getValueCalls)
 	require.Empty(t, repo.values)
 
-	for _, mode := range []string{"always_free", "zero_text", "verified_only"} {
+	for _, mode := range []string{"always_free", "zero_text", "verified_only", "review_failed"} {
 		policy := &PerRequestZeroUsagePolicy{Mode: mode, FinalReceiptSites: []string{}}
 		require.NoError(t, s.UpdateSettings(ctx, &SystemSettings{PerRequestZeroUsagePolicy: policy}))
 		want := PerRequestZeroUsagePolicy{Mode: mode, FinalReceiptSites: []string{}, FinalDebitHeaders: []FinalDebitHeaderRule{}, Configured: true}

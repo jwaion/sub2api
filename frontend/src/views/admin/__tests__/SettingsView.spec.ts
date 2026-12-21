@@ -1077,6 +1077,15 @@ describe("admin SettingsView payment visible method controls", () => {
     expect(card.get<HTMLTextAreaElement>("#zero-usage-sites").element.value).toBe("https://one.example");
     await save();
     expect(updateSettings.mock.calls[0][0]).not.toHaveProperty("per_request_zero_usage_policy");
+    await card.get('input[value="review_failed"]').setValue(true);
+    expect(card.get('[data-testid="receipt-review-scope"]').text()).toContain("reviewScope");
+    expect(card.get('[data-testid="zero-usage-risk"]').text()).toContain("reviewRisk");
+    await save();
+    expect(saved.per_request_zero_usage_policy).toEqual({
+      mode: "review_failed",
+      final_receipt_sites: ["https://one.example"],
+      final_debit_headers: [],
+    });
     await card.get('input[value="zero_text"]').setValue(true);
     expect(card.get('[data-testid="zero-usage-risk"]').text()).toContain("unknownCost");
     await card.get("#zero-usage-sites").setValue(" https://one.example \nhttps://two.example/tenant\nhttps://ONE.example/v1");
