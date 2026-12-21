@@ -1558,6 +1558,9 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			if res == nil {
 				return
 			}
+			if err != nil {
+				recordBillingFailure(c, switchCount, sameAccountRetryCount[account.ID])
+			}
 			if err == nil && openAIForwardSucceededForScheduling(res) {
 				service.ConfirmGroupRouteServed(c.Request.Context(), apiKey)
 			}
@@ -2329,6 +2332,9 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 		submitMessagesUsage := func(res *service.OpenAIForwardResult) {
 			if res == nil {
 				return
+			}
+			if err != nil {
+				recordBillingFailure(c, switchCount, sameAccountRetryCount[account.ID])
 			}
 			if err == nil && openAIForwardSucceededForScheduling(res) {
 				service.ConfirmGroupRouteServed(c.Request.Context(), apiKey)

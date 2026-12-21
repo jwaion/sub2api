@@ -82,7 +82,7 @@ func (r *usageBillingRepository) applyStagedUsageBillingBatch(ctx context.Contex
 				return nil, outcomes[i].Err
 			}
 			if applied[i] {
-				outcomes[i].Result = &service.UsageBillingApplyResult{Applied: true}
+				outcomes[i].Result = &service.UsageBillingApplyResult{Applied: true, ReceiptReview: row.recovered.Result.ReceiptReview}
 				fresh = append(fresh, row.key)
 			}
 		}
@@ -231,6 +231,9 @@ func readStagedBillingRows(ctx context.Context, tx *sql.Tx, owner string, keys [
 			return nil, service.ErrUsageBillingEventVersion
 		}
 		if err := validateUsageBillingEvent(&row.recovered.Event, row.key, fingerprint); err != nil {
+			return nil, err
+		}
+		if err := loadNewAPIReview(row.recovered, stored); err != nil {
 			return nil, err
 		}
 		if strconv.FormatInt(row.recovered.Event.Command.UserID, 10) != owner {

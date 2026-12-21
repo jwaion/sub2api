@@ -39,7 +39,7 @@ func (s perRequestVerifier) lookup(ctx context.Context, a *Account, site, model,
 	results := make(chan string, 1)
 	go func() {
 		defer func() { <-newAPIReceiptSlots }()
-		body := s.fetchNewAPIReceipts(checkCtx, a, site)
+		body, _ := s.fetchNewAPIReceipts(checkCtx, a, site)
 		results <- newAPIReceiptStatus(body, e.requestID, model, path, e.started, e.ended, e.stream)
 	}()
 	select {
@@ -52,37 +52,37 @@ func (s perRequestVerifier) lookup(ctx context.Context, a *Account, site, model,
 	return "unknown"
 }
 
-func (s perRequestVerifier) fetchNewAPIReceipts(ctx context.Context, account *Account, site string) []byte {
+func (s perRequestVerifier) fetchNewAPIReceipts(ctx context.Context, account *Account, site string) ([]byte, int) {
 	if _, err := s.validate(site); err != nil {
-		return nil
+		return nil, 0
 	}
 	proxy := ""
 	if account.ProxyID != nil {
 		if account.Proxy == nil || account.Proxy.ID != *account.ProxyID {
-			return nil
+			return nil, 0
 		}
 		proxy = account.Proxy.URL()
 	}
 	ctx = WithHTTPUpstreamRedirectsDisabled(WithHTTPUpstreamPublicHostsOnly(ctx))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, site+"/api/log/token", nil)
 	if err != nil {
-		return nil
+		return nil, 0
 	}
 	req.Header.Set("Authorization", "Bearer "+account.GetCredential("api_key"))
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "Sub2API-Upstream-Probe/1.0")
 	resp, err := s.httpUpstream.Do(req, proxy, account.ID, account.Concurrency)
 	if err != nil || resp == nil || resp.Body == nil {
-		return nil
+		return nil, 0
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil
+		return nil, resp.StatusCode
 	}
 	const limit = 4 << 20
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil || len(body) > limit {
-		return nil
+		return nil, 0
 	}
-	return body
+	return body, resp.StatusCode
 }

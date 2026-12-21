@@ -121,3 +121,16 @@ func TestSettingsModelPlazaAndZeroUsageIndependentUpdates(t *testing.T) {
 	require.Equal(t, "true", repo.values[service.SettingKeyModelPlazaPerformanceEnabled])
 	require.JSONEq(t, `{"mode":"zero_text","final_receipt_sites":[],"final_debit_headers":[{"site":"https://upstream.example","request_id_header":"X-Request-Id","debit_header":"X-Cost"}]}`, repo.values[key])
 }
+
+func TestPerRequestZeroUsageReviewAdminRoundTrip(t *testing.T) {
+	const key = service.SettingKeyPerRequestZeroUsagePolicy
+	h, repo := newStepUpSwitchTestHandler(t, map[string]string{})
+	policy := map[string]any{"mode": "review_failed", "final_receipt_sites": []string{}}
+	put := func() *httptest.ResponseRecorder { return doUpdateSettings(t, h, map[string]any{key: policy}, nil) }
+	resp := put()
+	require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+	require.JSONEq(t, `{"mode":"review_failed","final_receipt_sites":[],"final_debit_headers":[]}`, repo.values[key])
+	policy["mode"] = "verified_only"
+	require.Equal(t, http.StatusOK, put().Code)
+	require.JSONEq(t, `{"mode":"verified_only","final_receipt_sites":[],"final_debit_headers":[]}`, repo.values[key])
+}

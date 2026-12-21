@@ -1047,6 +1047,8 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 		chargeAudit = v.apply(ctx, cost, perRequestZeroInput{
 			account: account, model: upstreamSentModel(result.Model, result.UpstreamModel),
 			first: result.FirstTokenMs != nil, disconnected: result.ClientDisconnect,
+			review: receiptReviewStore(s.usageBillingRepo) != nil,
+			path:   input.UpstreamEndpoint,
 		})
 	}
 	if !chargeAudit.waived() && subscription == nil && result.ImageCount == 0 && result.AudioUsage == nil && result.SearchCount == 0 && result.CacheStorageTokenHours == 0 && !result.ProbePenaltyEligible && s.resolver != nil {

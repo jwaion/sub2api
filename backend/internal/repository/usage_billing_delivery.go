@@ -12,7 +12,8 @@ import (
 var _ service.DurableUsageBillingRepository = (*usageBillingRepository)(nil)
 
 func (r *usageBillingRepository) StageUsageBilling(ctx context.Context, cmd *service.UsageBillingCommand, usage *service.UsageLog) error {
-	_, err := r.StageUsageBillingForReceipt(ctx, cmd, usage)
+	hasLease := cmd != nil && cmd.ReviewAccountFingerprint != "" && cmd.TeamID == nil && cmd.FundingLeaseID != ""
+	_, err := r.stageUsageBilling(ctx, cmd, usage, hasLease)
 	return err
 }
 
@@ -71,6 +72,16 @@ func (r *usageBillingRepository) stageUsageBilling(ctx context.Context, cmd *ser
 	if !same {
 		return false, service.ErrUsageBillingRequestConflict
 	}
+	if n == 1 && cmd.ReviewAccountFingerprint != "" {
+		// Reserve a bounded review interval in the same transaction as staging.
+		// An unpublished result or stalled worker falls back to the original
+		// charge via the ordinary recovery scan, including after a restart.
+		if _, err = tx.ExecContext(ctx, `UPDATE usage_billing_events SET
+			next_attempt_at=NOW()+INTERVAL '6 minutes',result='{"receipt_review":{"state":"waiting"}}'
+			WHERE request_id=$1 AND api_key_id=$2`, cmd.RequestID, cmd.APIKeyID); err != nil {
+			return false, err
+		}
+	}
 	if requirePersonalLease && n == 1 {
 		// The direct debit consumes this exact lease in its own transaction.
 		// If its COMMIT response was lost, the missing row rolls back the event
@@ -85,6 +96,9 @@ func (r *usageBillingRepository) stageUsageBilling(ctx context.Context, cmd *ser
 			return false, err
 		}
 		if count, err := result.RowsAffected(); err != nil || count == 0 {
+			if err == nil && cmd.ReviewAccountFingerprint != "" {
+				return false, service.ErrUsageBillingRequestConflict
+			}
 			return false, err
 		}
 	}
@@ -219,6 +233,9 @@ func (r *usageBillingRepository) applyStagedUsageBillingOne(ctx context.Context,
 		return nil, service.ErrUsageBillingEventVersion
 	}
 	if err = validateUsageBillingEvent(&recovered.Event, key, fingerprint); err != nil {
+		return nil, err
+	}
+	if err = loadNewAPIReview(recovered, resultRaw); err != nil {
 		return nil, err
 	}
 	if state == "applied" || state == "complete" || state == "legacy" {

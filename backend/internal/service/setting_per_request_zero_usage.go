@@ -16,10 +16,11 @@ import (
 )
 
 const (
+	PerRequestZeroUsageModeReviewFailed = "review_failed"
 	PerRequestZeroUsageModeVerifiedOnly = "verified_only"
 	PerRequestZeroUsageModeZeroText     = "zero_text"
 	PerRequestZeroUsageModeAlwaysFree   = "always_free"
-	DefaultPerRequestZeroUsageMode      = PerRequestZeroUsageModeVerifiedOnly
+	DefaultPerRequestZeroUsageMode      = PerRequestZeroUsageModeReviewFailed
 )
 
 // Each exact HTTPS site has a single trusted source of final debit evidence.
@@ -106,9 +107,9 @@ func canonicalFinalDebitHeader(raw string) string {
 func (p *PerRequestZeroUsagePolicy) normalize() error {
 	const reason = "INVALID_PER_REQUEST_ZERO_USAGE_POLICY"
 	switch p.Mode {
-	case PerRequestZeroUsageModeVerifiedOnly, PerRequestZeroUsageModeZeroText, PerRequestZeroUsageModeAlwaysFree:
+	case PerRequestZeroUsageModeReviewFailed, PerRequestZeroUsageModeVerifiedOnly, PerRequestZeroUsageModeZeroText, PerRequestZeroUsageModeAlwaysFree:
 	default:
-		return infraerrors.BadRequest(reason, "mode must be verified_only, zero_text or always_free")
+		return infraerrors.BadRequest(reason, "mode must be review_failed, verified_only, zero_text or always_free")
 	}
 	if p.FinalReceiptSites == nil {
 		return infraerrors.BadRequest(reason, "final_receipt_sites must be an explicit array")

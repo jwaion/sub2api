@@ -156,6 +156,7 @@ func provideCleanup(
 	if openAIGateway != nil {
 		openAIGateway.StartBPSWarmPool()
 		if cfg.RunsBackgroundJobs() {
+			usageRecordWorkerPool.StartReceiptReviews(openAIGateway)
 			openAIGateway.StartBPS403Recovery()
 		}
 	}

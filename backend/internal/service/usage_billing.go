@@ -18,13 +18,15 @@ var ErrUsageBillingRequestConflict = errors.New("usage billing request fingerpri
 
 // UsageBillingCommand describes one billable request that must be applied at most once.
 type UsageBillingCommand struct {
-	FundingLeaseID     string                `json:"funding_lease_id,omitempty"`
-	TeamID             *int64                `json:"team_id,omitempty"`
-	AgentPricing       *AgentBillingSnapshot `json:"AgentPricing,omitempty"`
-	RequestID          string
-	APIKeyID           int64
-	RequestFingerprint string
-	RequestPayloadHash string
+	// Only bound to explicitly staged reviews. Never store the API key.
+	ReviewAccountFingerprint string                `json:"review_account_fingerprint,omitempty"`
+	FundingLeaseID           string                `json:"funding_lease_id,omitempty"`
+	TeamID                   *int64                `json:"team_id,omitempty"`
+	AgentPricing             *AgentBillingSnapshot `json:"AgentPricing,omitempty"`
+	RequestID                string
+	APIKeyID                 int64
+	RequestFingerprint       string
+	RequestPayloadHash       string
 
 	UserID              int64
 	AccountID           int64
@@ -187,7 +189,8 @@ type AccountQuotaState struct {
 }
 
 type UsageBillingApplyResult struct {
-	BalanceQueued        bool // pending wallet debit. Quota and usage have already committed.
+	ReceiptReview        *NewAPIReceiptReview `json:"receipt_review,omitempty"`
+	BalanceQueued        bool                 // pending wallet debit. Quota and usage have already committed.
 	Applied              bool
 	AutoCreditIssued     bool // balance delta includes a receivable; invalidate rather than replay a debit
 	APIKeyQuotaExhausted bool
