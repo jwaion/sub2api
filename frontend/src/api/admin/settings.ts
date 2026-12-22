@@ -666,6 +666,7 @@ export interface SystemSettings {
   grok_default_base_url_mode: string;
   grok_video_source_url_enabled: boolean;
   openai_409_omit_encrypted_history_enabled: boolean;
+  openai_same_user_continuation_enabled: boolean;
   openai_400_omit_encrypted_history_enabled: boolean;
 
   // Per-platform account auto-pause thresholds (100 = disabled)
@@ -1079,6 +1080,7 @@ export interface UpdateSettingsRequest {
   grok_default_base_url_mode?: string;
   grok_video_source_url_enabled?: boolean;
   openai_409_omit_encrypted_history_enabled?: boolean;
+  openai_same_user_continuation_enabled?: boolean;
   openai_400_omit_encrypted_history_enabled?: boolean;
   account_scheduling_thresholds?: AccountSchedulingThresholdsMap;
   enable_identity_patch?: boolean;
@@ -1603,6 +1605,18 @@ export async function updateStreamTimeoutSettings(
   return data;
 }
 
+const openAISpacePath = "/admin/settings/openai-space-domains";
+
+export async function getOpenAISpaceDomains() {
+  const { data } = await apiClient.get<{ domains: string[] }>(openAISpacePath);
+  return data;
+}
+
+export async function updateOpenAISpaceDomains(payload: { domains: string[] }) {
+  const { data } = await apiClient.put<{ domains: string[] }>(openAISpacePath, payload);
+  return data;
+}
+
 export interface AnthropicDisconnectDrainSettings {
   enabled: boolean;
   timeout_seconds: number;
@@ -1785,7 +1799,7 @@ export async function updateBetaPolicySettings(
 // --- Web Search Emulation Config ---
 
 export interface WebSearchProviderConfig {
-  type: "brave" | "tavily" | "deepseek" | "exa";
+  type: "brave" | "tavily" | "deepseek" | "exa" | "searchapi";
   api_key: string;
   api_key_configured: boolean;
   quota_limit: number | null;
@@ -1863,6 +1877,8 @@ export const settingsAPI = {
   updatePanelRateLimitSettings,
   getStreamTimeoutSettings,
   updateStreamTimeoutSettings,
+  getOpenAISpaceDomains,
+  updateOpenAISpaceDomains,
   getAnthropicDisconnectDrainSettings,
   updateAnthropicDisconnectDrainSettings,
   getOpenAIResponseHeaderTimeoutSettings,

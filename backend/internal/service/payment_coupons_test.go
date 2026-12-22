@@ -326,42 +326,118 @@ func TestCouponOrderSummaryDoesNotExposeProviderCredentials(t *testing.T) {
 }
 
 func TestCouponCancellationPaymentRaceAndExpiredReservation(t *testing.T) {
-	s, db := couponTestDB(t)
-	ctx := context.Background()
-	u := matureCouponTestUser(t, s.entClient)
-	tpl, err := s.SaveCouponTemplate(ctx, 0, CouponTemplate{Name: "race", Kind: "fixed", Currency: "CNY", MinAmount: 100, Value: 10, ValidDays: 7, Enabled: true})
-	require.NoError(t, err)
-	ids, err := s.IssueCoupons(ctx, CouponIssueRequest{TemplateID: tpl.ID, UserIDs: []int64{u.ID}, Quantity: 4, RequestID: "race-payment-coupon-batch"})
-	require.NoError(t, err)
-	cfg := &PaymentConfig{BalanceRechargeMultiplier: 1, MaxPendingOrders: 10}
-	repo := &paymentFulfillmentRedeemRepo{}
-	users := &mockUserRepo{getByIDUser: &User{ID: u.ID}}
-	credited := 0.0
-	users.updateBalanceFn = func(context.Context, int64, float64) error { credited += 100; return nil }
-	s.userRepo = users
-	s.redeemService = NewRedeemService(repo, users, nil, &paymentFulfillmentRedeemCacheStub{}, nil, s.entClient, nil, nil)
-	for i, id := range ids {
-		c, e := coupon.ReadOwned(ctx, s.entClient, id, u.ID, false)
-		require.NoError(t, e)
-		q, e := couponRechargeQuote(c, cfg, 100, "CNY")
-		require.NoError(t, e)
-		o, e := s.createOrderInTx(ctx, CreateOrderRequest{UserID: u.ID, CouponID: id, Amount: 100, OrderType: payment.OrderTypeBalance, couponQuote: q}, &User{ID: u.ID, Email: u.Email}, nil, cfg, q.Credited, q.PayBase, 0, q.PayAmount, q.BonusAmount, nil)
-		require.NoError(t, e)
-		if i == 0 {
-			_, e = db.Exec(`UPDATE user_recharge_coupons SET expires_at=NOW()-INTERVAL '1 second' WHERE id=$1`, id)
-			require.NoError(t, e)
-		}
-		errs := make(chan error, 2)
-		go func() { _, e := s.cancelCore(ctx, o, OrderStatusCancelled, "user", "race"); errs <- e }()
-		go func() { errs <- s.confirmCouponOrder(ctx, o, fmt.Sprintf("race-%d", i), 90, "test") }()
-		require.NoError(t, <-errs)
-		require.NoError(t, <-errs)
-		require.Equal(t, OrderStatusCompleted, s.entClient.PaymentOrder.GetX(ctx, o.ID).Status)
-		c, e = coupon.ReadOwned(ctx, s.entClient, id, u.ID, false)
-		require.NoError(t, e)
-		require.Equal(t, "used", c.Status)
+	for _, order := range []string{"paid_first", "cancelled_first", "concurrent"} {
+		t.Run(order, func(t *testing.T) {
+			s, db := couponTestDB(t)
+			ctx := context.Background()
+			u := matureCouponTestUser(t, s.entClient)
+			tpl, err := s.SaveCouponTemplate(ctx, 0, CouponTemplate{Name: "race", Kind: "fixed", Currency: "CNY", MinAmount: 100, Value: 10, ValidDays: 7, Enabled: true})
+			require.NoError(t, err)
+			ids, err := s.IssueCoupons(ctx, CouponIssueRequest{TemplateID: tpl.ID, UserIDs: []int64{u.ID}, Quantity: 4, RequestID: "race-payment-coupon-batch"})
+			require.NoError(t, err)
+			cfg := &PaymentConfig{BalanceRechargeMultiplier: 1, MaxPendingOrders: 10}
+			repo := &paymentFulfillmentRedeemRepo{}
+			users := &mockUserRepo{getByIDUser: &User{ID: u.ID}}
+			credited := 0.0
+			users.updateBalanceFn = func(_ context.Context, uid int64, amount float64) error {
+				if uid != u.ID || amount != 100 {
+					return fmt.Errorf("unexpected credit %d %v", uid, amount)
+				}
+				credited += amount
+				return nil
+			}
+			s.userRepo = users
+			s.redeemService = NewRedeemService(repo, users, nil, &paymentFulfillmentRedeemCacheStub{}, nil, s.entClient, nil, nil)
+			require.Len(t, ids, 4)
+			expectedCredit := 0.0
+			for i, id := range ids {
+				c, e := coupon.ReadOwned(ctx, s.entClient, id, u.ID, false)
+				require.NoError(t, e)
+				q, e := couponRechargeQuote(c, cfg, 100, "CNY")
+				require.NoError(t, e)
+				o, e := s.createOrderInTx(ctx, CreateOrderRequest{UserID: u.ID, CouponID: id, Amount: 100, OrderType: payment.OrderTypeBalance, couponQuote: q}, &User{ID: u.ID, Email: u.Email}, nil, cfg, q.Credited, q.PayBase, 0, q.PayAmount, q.BonusAmount, nil)
+				require.NoError(t, e)
+				if i == 0 {
+					_, e = db.Exec(`UPDATE user_recharge_coupons SET expires_at=NOW()-INTERVAL '1 second' WHERE id=$1`, id)
+					require.NoError(t, e)
+				}
+
+				trade := fmt.Sprintf("race-%d", i)
+				confirm := func() error { return s.confirmCouponOrder(ctx, o, trade, 90, "test") }
+				cancel := func() (string, error) { return s.cancelCore(ctx, o, OrderStatusCancelled, "user", "race") }
+				var result string
+				switch order {
+				case "paid_first":
+					require.NoError(t, confirm())
+					result, e = cancel()
+					require.Equal(t, checkPaidResultAlreadyPaid, result)
+				case "cancelled_first":
+					result, e = cancel()
+					require.Equal(t, checkPaidResultCancelled, result)
+					require.NoError(t, confirm())
+				case "concurrent":
+					done := make(chan error, 1)
+					start := make(chan struct{})
+					go func() { <-start; done <- confirm() }()
+					close(start)
+					result, e = cancel()
+					require.NoError(t, <-done)
+				}
+				require.NoError(t, e)
+				require.Contains(t, []string{checkPaidResultAlreadyPaid, checkPaidResultCancelled}, result)
+				cancelled := result == checkPaidResultCancelled
+				// Once released, an expired coupon cannot be consumed by a late payment.
+				// A still-reserved coupon belongs to the original order even after expiry.
+				review := cancelled && i == 0
+				if !review {
+					expectedCredit += 100
+				}
+				for attempt := 0; attempt < 2; attempt++ {
+					if attempt == 1 {
+						require.NoError(t, confirm())
+					}
+					current := s.entClient.PaymentOrder.GetX(ctx, o.ID)
+					require.NotNil(t, current.PaidAt)
+					require.Equal(t, trade, current.PaymentTradeNo)
+					require.Equal(t, 90.0, current.PayAmount)
+					require.Equal(t, expectedCredit, credited)
+					require.Equal(t, int(expectedCredit/100), repo.createCalls)
+					c, e = coupon.ReadOwned(ctx, s.entClient, id, u.ID, false)
+					require.NoError(t, e)
+					var usage string
+					require.NoError(t, db.QueryRowContext(ctx, "SELECT status FROM recharge_coupon_orders WHERE order_id=$1 AND coupon_id=$2", o.ID, id).Scan(&usage))
+					logs, e := s.GetOrderAuditLogs(ctx, o.ID)
+					require.NoError(t, e)
+					counts := make(map[string]int)
+					for _, log := range logs {
+						counts[log.Action]++
+					}
+					require.Equal(t, map[bool]int{true: 0, false: 1}[review], counts["ORDER_PAID"])
+					require.Equal(t, map[bool]int{true: 1, false: 0}[cancelled], counts["ORDER_CANCELLED"])
+					if review {
+						require.Equal(t, OrderStatusFailed, current.Status)
+						require.Equal(t, true, current.ProviderSnapshot["coupon_review_required"])
+						require.Equal(t, "conflict", usage)
+						require.Equal(t, "available", c.Status)
+						require.True(t, c.ExpiresAt.Before(time.Now()))
+						require.Nil(t, c.OrderID)
+						require.Nil(t, c.UsedAt)
+						require.Equal(t, 1, counts["COUPON_LATE_PAYMENT_CONFLICT"])
+						require.Zero(t, counts["RECHARGE_SUCCESS"])
+					} else {
+						require.Equal(t, OrderStatusCompleted, current.Status)
+						require.NotContains(t, current.ProviderSnapshot, "coupon_review_required")
+						require.Equal(t, "used", usage)
+						require.Equal(t, "used", c.Status)
+						require.Equal(t, &o.ID, c.OrderID)
+						require.NotNil(t, c.UsedAt)
+						require.Zero(t, counts["COUPON_LATE_PAYMENT_CONFLICT"])
+						require.Equal(t, 1, counts["RECHARGE_SUCCESS"])
+					}
+				}
+			}
+		})
 	}
-	require.Equal(t, 400.0, credited)
 }
 
 func matureCouponTestUser(t *testing.T, client *dbent.Client) *dbent.User {

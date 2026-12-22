@@ -24,6 +24,15 @@ describe('settings feature search', () => {
     }
   })
 
+  it('finds the OpenAI placeholder domains and opens its gateway section', () => {
+    for (const [locale, messages, query] of [['zh', zh, '空白占位消息'], ['en', en, 'placeholder message']] as const) {
+      const entries = buildFeatureSearchEntries(withSettingsSearch([
+        { path: '/admin/settings', label: 'Settings' }
+      ], key => translate(messages, key), locale))
+      expect(searchFeatures(entries, query).some(item => item.path === '/admin/settings?tab=gateway#settings-section-openai-space-domains')).toBe(true)
+    }
+  })
+
   it('indexes model plaza group performance only for V2 in both languages', () => {
     for (const [locale, messages, query] of [
       ['zh', zh, '展示分组性能'],

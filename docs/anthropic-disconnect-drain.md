@@ -113,6 +113,8 @@ docker compose -f docker-compose.yml -f compose.claude.yaml up -d --no-deps --fo
 docker compose -f docker-compose.yml -f compose.claude.yaml logs --since 15m sub2api
 ```
 
+从二开版 `v1.0.12` 起，蓝绿热重载时，旧进程停止接收新请求后仍会等待已接收的 Claude 续读完成。续读本身的超时、账号范围和租约检查继续生效。旧进程还受 `server.graceful_reload_timeout_seconds` 限制，默认 600 秒。如果续读上限较长，计划升级前应先撤流并等待计费完成。整机停机或强制退出仍会中止续读。
+
 快速关闭时在后台关闭开关并保存。需要改用环境变量时，先设置 `GATEWAY_ANTHROPIC_DISCONNECT_DRAIN_ENABLED=false` 并用同样的 up 命令只重建应用，再从页面恢复部署配置。计划维护前先撤出流量，停机将终止在读请求。完整回滚时还原先前镜像和配置并重建应用。无新增表、列、索引或数据回填，不需要运行数据库迁移或清理 JSONB。旧程序可忽略新增字段。
 
 ## 后台排查和对账

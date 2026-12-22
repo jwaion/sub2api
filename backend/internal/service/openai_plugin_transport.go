@@ -85,6 +85,9 @@ func (s *OpenAIGatewayService) doOpenAIUpstream(request *http.Request, proxyURL 
 	request, safetyInfo := s.applySafetyPromptToRequest(request, account)
 	defer func() {
 		if result != nil {
+			if resultErr == nil {
+				s.filterSpaceResponse(request, account, result)
+			}
 			result = s.wrapSafetyPromptResponse(result, safetyInfo)
 		}
 	}()

@@ -800,6 +800,7 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 	// Keep per-read timeouts unchanged for connected clients. Once a client
 	// disconnects, use the same timeout as a bounded total drain budget.
 	var pendingJSONDocuments [][]byte
+	spaceMessages := s.spaceFilterForSocket(ctx, account, wsURL)
 
 readLoop:
 	for {
@@ -824,7 +825,9 @@ readLoop:
 					currentReadTimeout = remaining
 				}
 			}
-			message, readErr = lease.ReadMessageWithContextTimeout(upstreamReadCtx, currentReadTimeout)
+			message, readErr = spaceMessages.readMessage(func() ([]byte, error) {
+				return lease.ReadMessageWithContextTimeout(upstreamReadCtx, currentReadTimeout)
+			})
 			if readErr == nil {
 				if json.Valid(message) {
 					messageJSONValid = true
@@ -994,8 +997,13 @@ readLoop:
 		// Snapshot before this event is flushed or emitted. A failure frame itself
 		// is not client output, so a before_stream rule must not see it as mid-stream.
 		wsOutputStarted := wroteDownstream
-		if eventType == "error" || eventType == "response.failed" {
-			markOpenAICyberPolicyEvent(c, message, http.StatusOK, usage)
+		switch eventType {
+		case "error", "response.failed":
+			if !markOpenAICyberPolicyEvent(c, message, http.StatusOK, usage) {
+				MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, message, "")
+			}
+		case "response.incomplete":
+			MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, message, "")
 		}
 
 		// Missing output alone never permits replay. Only an explicit quota

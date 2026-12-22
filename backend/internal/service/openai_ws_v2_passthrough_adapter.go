@@ -1087,6 +1087,9 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	if capture := requestcapture.FromContext(ctx); capture != nil {
 		upstreamFrameConn = &captureUpstreamFrameConn{FrameConn: upstreamFrameConn, capture: capture, account: account.ID, route: openAIWSCaptureRoute(ctx, wsURL)}
 	}
+	if account.Platform == PlatformOpenAI {
+		upstreamFrameConn = &spaceFrameConn{FrameConn: upstreamFrameConn, gateway: s, account: account, dest: wsURL}
+	}
 	relayUpstreamFrameConn := &openAIWSPassthroughFirstOutputFrameConn{
 		inner:             upstreamFrameConn,
 		activeReadTimeout: s.openAIWSPassthroughIdleTimeout(),
@@ -1641,6 +1644,11 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					Usage: OpenAIUsage{
 						InputTokens:                 turn.Usage.InputTokens,
 						ImageInputTokens:            turn.Usage.ImageInputTokens,
+						ImageCacheReadTokens:        turn.Usage.ImageCacheReadTokens,
+						AudioInputTokens:            turn.Usage.AudioInputTokens,
+						AudioCacheReadTokens:        turn.Usage.AudioCacheReadTokens,
+						audioCacheReadTokensPresent: turn.Usage.AudioCacheReadKnown,
+						AudioOutputTokens:           turn.Usage.AudioOutputTokens,
 						OutputTokens:                turn.Usage.OutputTokens,
 						CacheCreationInputTokens:    turn.Usage.CacheCreationInputTokens,
 						CacheCreation30mInputTokens: turn.Usage.CacheCreation30mInputTokens,
@@ -1767,6 +1775,9 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					modelUnavailable.Store(true)
 				}
 				if eventType != "error" && eventType != "response.failed" {
+					if eventType == "response.incomplete" {
+						MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, payload, "")
+					}
 					return nil
 				}
 				if markOpenAIWSV2PassthroughCyberPolicy(c, payload) {
@@ -1834,7 +1845,8 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 		requestModel, upstreamModel := usageMeta.turnModels(turn.RequestModel)
 		unfinishedResult = &OpenAIForwardResult{
 			RequestID: turn.RequestID, Usage: OpenAIUsage{
-				InputTokens: turn.Usage.InputTokens, ImageInputTokens: turn.Usage.ImageInputTokens,
+				InputTokens: turn.Usage.InputTokens, ImageInputTokens: turn.Usage.ImageInputTokens, ImageCacheReadTokens: turn.Usage.ImageCacheReadTokens,
+				AudioInputTokens: turn.Usage.AudioInputTokens, AudioCacheReadTokens: turn.Usage.AudioCacheReadTokens, audioCacheReadTokensPresent: turn.Usage.AudioCacheReadKnown, AudioOutputTokens: turn.Usage.AudioOutputTokens,
 				OutputTokens: turn.Usage.OutputTokens, CacheCreationInputTokens: turn.Usage.CacheCreationInputTokens,
 				CacheCreation30mInputTokens: turn.Usage.CacheCreation30mInputTokens,
 				CacheCreation12hInputTokens: turn.Usage.CacheCreation12hInputTokens,
@@ -1870,8 +1882,9 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	result := &OpenAIForwardResult{
 		RequestID: relayResult.RequestID,
 		Usage: OpenAIUsage{
-			InputTokens:                 relayResult.Usage.InputTokens,
-			ImageInputTokens:            relayResult.Usage.ImageInputTokens,
+			InputTokens:      relayResult.Usage.InputTokens,
+			ImageInputTokens: relayResult.Usage.ImageInputTokens, ImageCacheReadTokens: relayResult.Usage.ImageCacheReadTokens,
+			AudioInputTokens: relayResult.Usage.AudioInputTokens, AudioCacheReadTokens: relayResult.Usage.AudioCacheReadTokens, audioCacheReadTokensPresent: relayResult.Usage.AudioCacheReadKnown, AudioOutputTokens: relayResult.Usage.AudioOutputTokens,
 			OutputTokens:                relayResult.Usage.OutputTokens,
 			CacheCreationInputTokens:    relayResult.Usage.CacheCreationInputTokens,
 			CacheCreation30mInputTokens: relayResult.Usage.CacheCreation30mInputTokens,
@@ -2032,7 +2045,11 @@ func openAIWSPassthroughRelayClientClose(exit openaiwsv2.RelayExit, completedTur
 func markOpenAIWSV2PassthroughCyberPolicy(c *gin.Context, payload []byte) bool {
 	usage := OpenAIUsage{}
 	parseOpenAIWSResponseUsageFromCompletedEvent(payload, &usage)
-	return markOpenAICyberPolicyEvent(c, payload, http.StatusOK, &usage)
+	if markOpenAICyberPolicyEvent(c, payload, http.StatusOK, &usage) {
+		return true
+	}
+	MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, payload, "")
+	return false
 }
 
 func (s *OpenAIGatewayService) mapOpenAIWSPassthroughDialError(
@@ -2121,4 +2138,39 @@ func logOpenAIWSV2Passthrough(format string, args ...any) {
 		"[OpenAI WS v2 passthrough] %s "+format,
 		append([]any{openaiWSV2PassthroughModeFields}, args...)...,
 	)
+}
+
+// The passthrough socket can carry multiple turns. Pin policy only for the
+// lifetime of each response and evaluate it again on the next turn.
+type spaceFrameConn struct {
+	openaiwsv2.FrameConn
+	gateway *OpenAIGatewayService
+	account *Account
+	dest    string
+	filter  *spaceFilter
+	started bool
+}
+
+func (c *spaceFrameConn) ReadFrame(ctx context.Context) (coderws.MessageType, []byte, error) {
+	for {
+		if c.filter != nil && len(c.filter.ready) > 0 {
+			return coderws.MessageText, c.filter.pop().data, nil
+		}
+		typ, b, err := c.FrameConn.ReadFrame(ctx)
+		if err != nil || typ != coderws.MessageText {
+			return typ, b, err
+		}
+		kind := gjson.GetBytes(b, "type").String()
+		if !c.started || kind == "response.created" {
+			c.filter = c.gateway.spaceFilterForSocket(ctx, c.account, c.dest)
+			c.started = true
+		}
+		if openAIStreamEventTypeIsTerminal(kind) || kind == "error" {
+			c.started = false
+		}
+		if c.filter == nil {
+			return typ, b, nil
+		}
+		c.filter.push(spaceFrame{data: b})
+	}
 }

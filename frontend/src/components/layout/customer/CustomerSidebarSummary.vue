@@ -1,11 +1,14 @@
 <template>
-  <section class="mx-3 mb-2 shrink-0 space-y-1.5 border-b border-gray-200 pb-3 dark:border-dark-700" :aria-label="t('nav.customerSummary.title')" :aria-busy="loading" data-testid="customer-sidebar-summary">
+  <section class="mx-2 mb-2 shrink-0 space-y-1.5 border-b border-gray-200 pb-3 dark:border-dark-700" :aria-label="t('nav.customerSummary.title')" :aria-busy="loading" data-testid="customer-sidebar-summary">
     <!-- Compact balance card adapted from kiss-kedaya/sub2api AppSidebar. -->
-    <router-link to="/billing" class="block rounded-lg border border-gray-200 bg-white px-3 py-2.5 transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:border-dark-700 dark:bg-dark-800 dark:hover:bg-dark-700" @click="$emit('navigate', '/billing')">
+    <router-link to="/billing" class="block rounded-lg border border-gray-200 bg-white px-1.5 py-2.5 transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:border-dark-700 dark:bg-dark-800 dark:hover:bg-dark-700" @click="$emit('navigate', '/billing')">
       <dl class="space-y-1 text-[12.5px] leading-5">
-        <div class="flex min-w-0 items-center justify-between gap-2">
-          <dt class="truncate text-gray-500 dark:text-dark-300">{{ t('nav.customerSummary.balance') }}</dt>
-          <dd class="shrink-0 font-mono font-semibold tabular-nums text-gray-900 dark:text-white" data-testid="sidebar-balance">{{ money(authStore.user?.balance) }}</dd>
+        <div class="flex min-w-0 items-center justify-between gap-1">
+          <dt class="shrink-0 text-gray-500 dark:text-dark-300">{{ t('nav.customerSummary.balance') }}</dt>
+          <dd class="flex min-w-0 items-baseline justify-end gap-0.5 tabular-nums">
+            <span class="shrink-0 font-mono font-semibold text-gray-900 dark:text-white" data-testid="sidebar-balance">{{ money(authStore.user?.balance) }}</span>
+            <span v-if="outstanding" class="min-w-0 truncate text-[11px] tracking-tighter text-amber-700 dark:text-amber-400" data-testid="sidebar-outstanding" :title="outstanding">{{ outstanding }}</span>
+          </dd>
         </div>
         <div class="flex min-w-0 items-center justify-between gap-2">
           <dt class="truncate text-gray-500 dark:text-dark-300">{{ t('nav.customerSummary.today') }}</dt>
@@ -14,7 +17,8 @@
       </dl>
     </router-link>
     <div class="flex gap-1.5">
-      <router-link v-if="showPurchase" to="/purchase" class="flex min-h-11 sm:min-h-9 min-w-0 flex-1 items-center justify-center gap-2 rounded-lg bg-primary-600 px-2 text-xs font-medium text-white hover:bg-primary-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2" @click="$emit('navigate', '/purchase')"><Icon name="dollar" size="sm" class="shrink-0" />{{ purchaseLabel }}</router-link>
+      <router-link v-if="showPurchase" to="/purchase" class="flex min-h-11 sm:min-h-9 min-w-0 flex-1 items-center justify-center gap-2 rounded-lg bg-primary-600 px-2 text-xs font-medium text-white hover:bg-primary-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2" @click="$emit('navigate', '/purchase')"><Icon name="dollar" size="sm" class="shrink-0" />{{ purchaseLabel || t('nav.customerSummary.topUp') }}</router-link>
+      <router-link v-else to="/redeem" class="flex min-h-11 sm:min-h-9 min-w-0 flex-1 items-center justify-center gap-2 rounded-lg bg-primary-600 px-2 text-xs font-medium text-white hover:bg-primary-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500" @click="$emit('navigate', '/redeem')"><Icon name="dollar" size="sm" class="shrink-0" />{{ t('nav.customerSummary.topUp') }}</router-link>
       <router-link to="/usage" class="flex min-h-11 sm:min-h-9 min-w-0 flex-1 items-center justify-center gap-2 rounded-lg border border-gray-200 bg-white px-2 text-xs font-medium text-gray-700 hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:border-dark-700 dark:bg-dark-800 dark:text-dark-200" @click="$emit('navigate', '/usage')"><Icon name="chart" size="sm" class="shrink-0" />{{ t('nav.customerSummary.usage') }}</router-link>
     </div>
     <div v-if="error" role="status" class="flex items-center justify-between gap-2 text-xs text-amber-700 dark:text-amber-300">
@@ -25,13 +29,14 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import { useCustomerSummary } from '@/composables/useCustomerSummary'
+import { getMyAutoCredit } from '@/api/autoCredit'
 import Icon from '@/components/icons/Icon.vue'
 
-defineProps<{ showPurchase: boolean; purchaseLabel: string }>()
+defineProps<{ showPurchase: boolean; purchaseLabel?: string }>()
 defineEmits<{ navigate: [path: string] }>()
 const { t } = useI18n()
 const authStore = useAuthStore()
@@ -40,5 +45,24 @@ const formatter = new Intl.NumberFormat('en-US', { style: 'currency', currency: 
 function money(value: unknown): string {
   return typeof value === 'number' && Number.isFinite(value) ? formatter.format(value) : '—'
 }
+const outstandingAmount = ref<number | null>(null)
+const creditFormatter = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 8 })
+const outstanding = computed(() => outstandingAmount.value === null
+  ? ''
+  : t('nav.customerSummary.outstanding', { amount: creditFormatter.format(outstandingAmount.value) }))
+
+watch(() => authStore.user?.id ?? (authStore.user ? 0 : null), async (userID, _, onCleanup) => {
+  outstandingAmount.value = null
+  if (userID === null) return
+  let active = true
+  onCleanup(() => { active = false })
+  try {
+    const amount = Number((await getMyAutoCredit()).outstanding)
+    if (active && Number.isFinite(amount) && amount > 0) outstandingAmount.value = amount
+  } catch {
+    // The optional credit endpoint must not prevent balance or usage refreshes.
+  }
+}, { immediate: true })
+
 onMounted(() => { void refresh() })
 </script>

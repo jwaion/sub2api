@@ -22,6 +22,7 @@ import (
 // Lifecycle counts handlers, including hijacked WebSocket handlers, without
 // wrapping ResponseWriter and losing its streaming or hijacking interfaces.
 type Lifecycle struct {
+	streams        streamShutdown
 	instance       string
 	onDrain        []func()
 	mu             sync.Mutex
@@ -73,6 +74,13 @@ func ProvideLifecycle(cfg *config.Config, db *sql.DB, cache *redis.Client, sched
 		}
 		return scheduler.CheckReadiness(ctx)
 	})
+}
+
+// KeepStreamsDuringReload delays the process stop signal until the old
+// worker has finished draining, unless a full stop interrupts the reload.
+// Call before BeginDrain and invoke the returned function before cleanup.
+func (l *Lifecycle) KeepStreamsDuringReload(preempt, force <-chan struct{}) func() {
+	return l.streams.holdForReload(preempt, force)
 }
 
 // BeginDrain immediately withdraws readiness and rejects new business requests.

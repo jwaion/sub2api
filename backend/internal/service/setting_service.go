@@ -195,6 +195,7 @@ type SettingService struct {
 	openAIQuotaAutoPauseSettingsSF    singleflight.Group
 	openAIAPIKeyHealthBreakerCache    atomic.Value // *cachedOpenAIAPIKeyHealthBreakerSettings
 
+	openAISpaceDomains    atomic.Pointer[spaceDomainList]
 	anthropicDrainCache   atomic.Pointer[cachedAnthropicDrainPolicy]
 	anthropicDrainWriteMu sync.Mutex
 	anthropicDrainRefresh singleflight.Group

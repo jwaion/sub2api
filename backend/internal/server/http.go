@@ -195,11 +195,9 @@ func ProvideHTTPServer(cfg *config.Config, router *gin.Engine, lifecycle *Lifecy
 
 	// The admin may enable draining after startup, even on a node whose
 	// deployment defaults are disabled. Always expose the process stop signal.
-	shutdown, stop := context.WithCancel(context.Background())
+	shutdown := lifecycle.streams.bind(server, &lifecycle.onDrain)
 	base := service.WithAnthropicDrainShutdown(context.Background(), shutdown)
 	server.BaseContext = func(net.Listener) context.Context { return base }
-	lifecycle.onDrain = append([]func(){stop}, lifecycle.onDrain...)
-	server.RegisterOnShutdown(stop)
 
 	globalMaxSize := cfg.Server.MaxRequestBodySize
 	if globalMaxSize <= 0 {
