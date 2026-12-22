@@ -38,7 +38,7 @@ func normalizeSpaceDomains(input []string) ([]string, error) {
 				return nil, invalid()
 			}
 			for _, r := range label {
-				if !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
+				if !strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-", r) {
 					return nil, invalid()
 				}
 			}

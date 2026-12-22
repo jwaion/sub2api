@@ -17,11 +17,12 @@ func TestClaudeDrainDuringReload(t *testing.T) {
 			server := &http.Server{}
 			signal := streams.bind(server, &callbacks)
 			preempt, force := make(chan struct{}), make(chan struct{})
-			if phase == "service_stop" {
+			switch phase {
+			case "service_stop":
 				callbacks[0]()
-			} else if phase == "direct_shutdown" {
+			case "direct_shutdown":
 				require.NoError(t, server.Shutdown(context.Background()))
-			} else {
+			default:
 				finish := streams.holdForReload(preempt, force)
 				defer finish()
 				callbacks[0]()

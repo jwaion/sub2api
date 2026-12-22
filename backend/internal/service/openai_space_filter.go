@@ -261,9 +261,9 @@ func (r *spaceBody) Read(p []byte) (int, error) {
 	for r.out.Len() == 0 {
 		if len(r.filter.ready) > 0 {
 			frame := r.filter.pop()
-			r.out.Write(frame.head)
-			r.out.Write(frame.data)
-			r.out.Write(frame.tail)
+			_, _ = r.out.Write(frame.head)
+			_, _ = r.out.Write(frame.data)
+			_, _ = r.out.Write(frame.tail)
 			continue
 		}
 		if r.err != nil {
@@ -286,7 +286,7 @@ func (r *spaceBody) Read(p []byte) (int, error) {
 				data, err := io.ReadAll(io.LimitReader(r.source, r.limit+1))
 				if int64(len(data)) > r.limit {
 					r.filter.ordinary = true
-					r.out.Write(data)
+					_, _ = r.out.Write(data)
 					r.err = err
 					continue
 				}
@@ -297,7 +297,7 @@ func (r *spaceBody) Read(p []byte) (int, error) {
 				if json.Valid(data) {
 					r.filter.push(spaceFrame{data: data})
 				} else {
-					r.out.Write(data)
+					_, _ = r.out.Write(data)
 				}
 				continue
 			}
@@ -354,8 +354,8 @@ func (r *spaceBody) readEvent() {
 			return
 		}
 		if err != nil || len(trimmed) == 0 || trimmed[0] == ':' || len(header)+len(line) > 64<<10 {
-			r.out.Write(header)
-			r.out.Write(line)
+			_, _ = r.out.Write(header)
+			_, _ = r.out.Write(line)
 			return
 		}
 		header = append(header, line...)
