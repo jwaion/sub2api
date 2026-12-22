@@ -280,8 +280,8 @@ func (r *teamRepository) BeginPersonalTransferLease(ctx context.Context, user in
 	defer func() { _ = tx.Rollback() }()
 	var balance float64
 	err = tx.QueryRowContext(ctx, `SELECT balance FROM users u WHERE u.id=$1 AND u.deleted_at IS NULL AND u.status='active'
- AND EXISTS(SELECT 1 FROM team_members m WHERE m.user_id=u.id AND m.status='active' AND m.deleted_at IS NULL)
- AND EXISTS(SELECT 1 FROM settings WHERE key='teams_enabled' AND value='true') FOR NO KEY UPDATE`, user).Scan(&balance)
+ AND ($2::boolean OR (EXISTS(SELECT 1 FROM team_members m WHERE m.user_id=u.id AND m.status='active' AND m.deleted_at IS NULL)
+ AND EXISTS(SELECT 1 FROM settings WHERE key='teams_enabled' AND value='true'))) FOR NO KEY UPDATE`, user, origin.ClaudeDrainOnly).Scan(&balance)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -289,9 +289,9 @@ func (r *teamRepository) BeginPersonalTransferLease(ctx context.Context, user in
 		return false, err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO personal_transfer_leases
-		(id,user_id,funding_state,origin_api_key_id,origin_client_request_id,origin_turn)
-		VALUES ($1,$2,'active',NULLIF($3::bigint,0),$4,NULLIF($5::integer,0))`,
-		id, user, origin.APIKeyID, origin.ClientRequestID, origin.Turn)
+		(id,user_id,funding_state,origin_api_key_id,origin_client_request_id,origin_turn,claude_drain_pending)
+		VALUES ($1,$2,'active',NULLIF($3::bigint,0),$4,NULLIF($5::integer,0),$6)`,
+		id, user, origin.APIKeyID, origin.ClientRequestID, origin.Turn, origin.ClaudeDrainOnly)
 	if err != nil {
 		return false, err
 	}

@@ -25,7 +25,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { tab: 'gateway', id: 'anthropic-disconnect-drain', titleKey: 'admin.settings.anthropicDisconnectDrain.title', keywordKeys: ['admin.settings.anthropicDisconnectDrain.description', 'admin.settings.anthropicDisconnectDrain.accountIds'] },
   { tab: 'gateway', id: 'account-performance', titleKey: 'accountPerformance.settings.title', keywordKeys: ['accountPerformance.settings.windowMinutes', 'accountPerformance.settings.description'] },
   { tab: 'gateway', id: 'rectifier', titleKey: 'admin.settings.rectifier.title' },
-  { tab: 'gateway', id: 'beta-policy', titleKey: 'admin.settings.betaPolicy.title' },
+  { tab: 'gateway', id: 'beta-policy', titleKey: 'admin.settings.betaPolicy.title', keywordKeys: ['admin.settings.betaPolicy.accountAllowlist', 'admin.settings.betaPolicy.groupAllowlist'] },
   { tab: 'gateway', id: 'openai-fast-policy', titleKey: 'admin.settings.openaiFastPolicy.title' },
   { tab: 'security', id: 'registration', titleKey: 'admin.settings.registration.title' },
   { tab: 'security', id: 'api-key-acl', titleKey: 'admin.settings.apiKeyAcl.title' },

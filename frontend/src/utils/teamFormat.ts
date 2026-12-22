@@ -22,6 +22,7 @@ export function extractTeamErrorMessage(err: unknown, fallback: string): string 
   if (!err || typeof err !== 'object') return fallback
   const e = err as { message?: unknown; detail?: unknown; reason?: unknown }
   switch (e.reason) {
+    case 'SUBSITE_CLAUDE_DRAIN_PENDING': return i18n.global.t('companySites.opening.claudeDrainPending')
     case 'TEAM_VERIFICATION_FAILED': return i18n.global.t('teams.validation.passwordFailed')
     case 'TEAM_TOTP_REQUIRED':
     case 'TOTP_INVALID_CODE': return i18n.global.t('teams.validation.totpFailed')

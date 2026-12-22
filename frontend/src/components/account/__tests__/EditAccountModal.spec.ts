@@ -67,6 +67,8 @@ vi.mock('@/api/admin', () => ({
     accounts: {
       getManagementCapabilities: vi.fn().mockResolvedValue({ web_search_enabled: false, account_quota_notify_enabled: false }),
       update: updateAccountMock,
+      getAntiDistillation: vi.fn().mockResolvedValue({ enabled: false, pause_minutes: 5 }),
+      saveAntiDistillation: vi.fn(),
       syncUpstreamModels: syncUpstreamModelsMock,
       previewUpstreamGroup,
       checkMixedChannelRisk: checkMixedChannelRiskMock
@@ -370,6 +372,16 @@ function mountModal(account = buildAccount(), renderGroupSelector = false) {
 }
 
 describe('EditAccountModal', () => {
+  it('shows and toggles the account stream-only setting', async () => {
+    const wrapper = mountModal({ ...buildAccount(), stream_only: true } as any)
+    await flushPromises()
+    const toggle = wrapper.get('[data-testid="edit-stream-only"]')
+    expect(toggle.attributes('aria-checked')).toBe('true')
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-checked')).toBe('false')
+    wrapper.unmount()
+  })
+
   it('announces gateway model settings independently and shares persistent dismissal', async () => {
     localStorage.removeItem('sub2api:new-feature-notices:v1:41')
     const pinia = createPinia()
@@ -2599,6 +2611,31 @@ describe('EditAccountModal', () => {
         'gpt-5.3-codex-spark': 'gpt-5.3-codex-spark-compact'
       }
     })
+  })
+
+  it('loads native routing independently of the probe and removes both overrides on reset', async () => {
+    const account = buildAccount()
+    account.extra = {
+      openai_responses_mode: 'follow_inbound',
+      openai_responses_supported: false,
+      openai_azure_response_headers: true
+    }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
+    const wrapper = mountModal(account)
+    const mode = wrapper.get<HTMLSelectElement>('[data-testid="openai-responses-mode-select"]')
+    const headers = wrapper.get('[data-testid="openai-azure-response-headers"]')
+    expect(mode.element.value).toBe('follow_inbound')
+    expect(headers.attributes('aria-checked')).toBe('true')
+    await headers.trigger('click')
+    expect(mode.element.value).toBe('follow_inbound')
+    await mode.setValue('auto')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    const extra = updateAccountMock.mock.calls[0][1].extra
+    expect(extra.openai_responses_supported).toBe(false)
+    expect(extra).not.toHaveProperty('openai_responses_mode')
+    expect(extra).not.toHaveProperty('openai_azure_response_headers')
   })
 
   it('submits OpenAI APIKey Responses support override mode', async () => {

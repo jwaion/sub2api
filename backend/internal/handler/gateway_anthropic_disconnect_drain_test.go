@@ -51,6 +51,18 @@ func (w *drainDeliveryProbe) FlushError() error {
 type drainDepositRepo struct {
 	depositHandlerRepo
 	protected string
+	nonmember bool
+}
+
+func (r *drainDepositRepo) BeginPersonalTransferLease(ctx context.Context, user int64, id string, origin service.PersonalLeaseOrigin) (bool, error) {
+	if r.nonmember {
+		if !origin.ClaudeDrainOnly {
+			return false, nil
+		}
+		r.protected = id
+		return true, nil
+	}
+	return r.depositHandlerRepo.BeginPersonalTransferLease(ctx, user, id, origin)
 }
 
 func (r *drainDepositRepo) ProtectClaudeDrain(_ context.Context, _ int64, id string) error {
@@ -62,14 +74,18 @@ func (r *drainDepositRepo) ProtectClaudeDrain(_ context.Context, _ int64, id str
 // admission and the usage worker. The provider cannot emit its final usage
 // until the handler's original request context has observed the disconnect.
 func TestMessagesAnthropicDisconnectDrainHTTP(t *testing.T) {
-	testMessagesAnthropicDisconnectDrainHTTP(t, false)
+	testMessagesAnthropicDisconnectDrainHTTP(t, false, false)
 }
 
 func TestMessagesAnthropicDisconnectDrainHTTPPersonalLease(t *testing.T) {
-	testMessagesAnthropicDisconnectDrainHTTP(t, true)
+	testMessagesAnthropicDisconnectDrainHTTP(t, true, false)
 }
 
-func testMessagesAnthropicDisconnectDrainHTTP(t *testing.T, personal bool) {
+func TestMessagesAnthropicDisconnectDrainHTTPNonmember(t *testing.T) {
+	testMessagesAnthropicDisconnectDrainHTTP(t, true, true)
+}
+
+func testMessagesAnthropicDisconnectDrainHTTP(t *testing.T, personal, nonmember bool) {
 	gin.SetMode(gin.TestMode)
 	for _, tc := range []struct {
 		name   string
@@ -239,7 +255,7 @@ func testMessagesAnthropicDisconnectDrainHTTP(t *testing.T, personal bool) {
 			defer shutdown()
 			var lost bool
 			var delivery drainDeliveryProbe
-			teamRepo := &drainDepositRepo{}
+			teamRepo := &drainDepositRepo{nonmember: nonmember}
 			keys := &service.APIKeyService{}
 			if personal {
 				keys.SetCollaboration(service.NewTeamService(teamRepo, nil, nil, service.NewSettingService(&depositHandlerSettings{}, nil)), nil)
@@ -344,10 +360,18 @@ func testMessagesAnthropicDisconnectDrainHTTP(t *testing.T, personal bool) {
 			ledger.mu.Lock()
 			defer ledger.mu.Unlock()
 			if tc.name == "unknown" {
+				if personal {
+					require.Equal(t, 1, teamRepo.review)
+					require.Zero(t, teamRepo.ended)
+				}
 				require.Empty(t, ledger.commands)
 				require.Empty(t, usage.created)
 				require.Equal(t, 1, balances.count(), "unknown usage retains its reservation until expiry")
 				return
+			}
+			if nonmember && tc.budget > 0 {
+				require.Equal(t, 1, teamRepo.ended)
+				require.Zero(t, teamRepo.review)
 			}
 			require.Zero(t, balances.count())
 			require.Len(t, ledger.commands, 1)

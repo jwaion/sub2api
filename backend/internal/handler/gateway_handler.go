@@ -1295,6 +1295,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				result = adaptOpenAIForwardResultToForwardResult(openAIResult)
 				err = delegateErr
 			} else {
+				requestCtx = service.WithBetaPolicyGroup(requestCtx, schedAPIKey.GroupID)
 				result, err = h.gatewayService.Forward(requestCtx, c, account, attemptParsedReq)
 			}
 			nonStreamDrain.noteForward(account, result, err)
@@ -1344,6 +1345,10 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				}
 				if result.UsageUnavailable || result.UsageIncomplete || (result.UpstreamHTTPStatus != 0 && (result.UpstreamHTTPStatus < 200 || result.UpstreamHTTPStatus >= 300)) {
 					service.InflightReservationFromContext(c.Request.Context()).HoldUntilExpiry()
+					// Missing counters are not evidence that an accepted request was free.
+					if result.AnthropicStream != nil && result.AnthropicStream.NeedsReview {
+						service.TeamRequestFromContext(c.Request.Context()).HoldClaudeDrain()
+					}
 					reqLog.Error("gateway.upstream_usage_unsettled", zap.Int64("account_id", account.ID), zap.String("upstream_request_id", result.RequestID), zap.Int("upstream_status", result.UpstreamHTTPStatus), zap.Any("observed_usage", result.PassthroughUsage), zap.Bool("usage_incomplete", result.UsageIncomplete))
 					return
 				}
@@ -1446,6 +1451,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 					if billingErr := record(ctx); billingErr != nil {
 						if result.AnthropicStream != nil {
 							reservation.HoldUntilExpiry()
+							service.TeamRequestFromContext(ctx).HoldClaudeDrain()
 						}
 						reqLog.Error("gateway.record_usage_failed", zap.Error(billingErr))
 					}
@@ -2765,8 +2771,9 @@ func (h *GatewayHandler) CountTokens(c *gin.Context) {
 	isPoolRequest := service.GenericCompositePoolActive(c.Request.Context())
 	var excludedAccountIDs map[int64]struct{}
 	var account *service.Account
+	var effectiveGroupID *int64
 	for {
-		account, err = h.gatewayService.SelectAccountForModelWithExclusions(c.Request.Context(), apiKey.GroupID, sessionHash, parsedReq.Model, excludedAccountIDs)
+		account, effectiveGroupID, err = h.gatewayService.SelectAccountForModelWithEffectiveGroup(c.Request.Context(), apiKey.GroupID, sessionHash, parsedReq.Model, excludedAccountIDs)
 		if err != nil {
 			reqLog.Warn("gateway.count_tokens_select_account_failed", zap.Error(err))
 			cls := classifyNoAccountErrorFromGin(c, h.gatewayService, apiKey, parsedReq.Model, parsedReq.Model, service.PlatformAnthropic)
@@ -2800,7 +2807,8 @@ func (h *GatewayHandler) CountTokens(c *gin.Context) {
 	setOpsSelectedAccount(c, account.ID, account.Platform)
 
 	// 转发请求（不记录使用量）
-	if err := h.gatewayService.ForwardCountTokens(c.Request.Context(), c, account, parsedReq); err != nil {
+	countCtx := service.WithBetaPolicyGroup(c.Request.Context(), effectiveGroupID)
+	if err := h.gatewayService.ForwardCountTokens(countCtx, c, account, parsedReq); err != nil {
 		reqLog.Error("gateway.count_tokens_forward_failed", zap.Int64("account_id", account.ID), zap.Error(err))
 		// 错误响应已在 ForwardCountTokens 中处理
 		// 上游未服务该会话，立即释放选号时注册的会话槽（客户端可能已断开，用独立 ctx）

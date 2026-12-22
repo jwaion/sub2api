@@ -21,18 +21,20 @@ type PersonalLeaseOrigin struct {
 	APIKeyID        int64
 	ClientRequestID *uuid.UUID
 	Turn            int
+	ClaudeDrainOnly bool // activated only for a selected, wallet-funded Claude stream
 }
 
 type TeamRequest struct {
-	repo      TeamRuntimeRepository
-	id        string
-	personal  bool
-	userID    int64
-	origin    PersonalLeaseOrigin
-	refs      atomic.Int32
-	uncertain atomic.Bool
-	once      sync.Once
-	ownerOnce sync.Once
+	repo             TeamRuntimeRepository
+	id               string
+	personal         bool
+	userID           int64
+	origin           PersonalLeaseOrigin
+	refs             atomic.Int32
+	uncertain        atomic.Bool
+	subscriptionOnly atomic.Bool
+	once             sync.Once
+	ownerOnce        sync.Once
 }
 
 func (s *APIKeyService) BeginTeamRequest(ctx context.Context, k *APIKey) (context.Context, func(), error) {
@@ -59,24 +61,27 @@ func (s *APIKeyService) BeginTeamRequest(ctx context.Context, k *APIKey) (contex
 		if err != nil {
 			return ctx, func() {}, err
 		}
-		if !enabled {
-			return ctx, func() {}, nil
-		}
 		lease.origin = PersonalLeaseOrigin{APIKeyID: k.ID, Turn: 1}
 		clientID, _ := ctx.Value(ctxkey.ClientRequestID).(string)
 		if trace, err := uuid.Parse(clientID); err == nil && trace != uuid.Nil {
 			lease.origin.ClientRequestID = &trace
 		}
-		acquired, err := r.BeginPersonalTransferLease(ctx, k.UserID, lease.id, lease.origin)
-		if err != nil {
-			return ctx, func() {}, err
-		}
-		if !acquired {
-			return ctx, func() {}, nil
-		}
 		lease.personal = true
 		lease.userID = k.UserID
-		return context.WithValue(ctx, teamRequestContextKey{}, lease), lease.releaseOwner, nil
+		if enabled {
+			acquired, err := r.BeginPersonalTransferLease(ctx, k.UserID, lease.id, lease.origin)
+			if err != nil {
+				return ctx, func() {}, err
+			}
+			if acquired {
+				return context.WithValue(ctx, teamRequestContextKey{}, lease), lease.releaseOwner, nil
+			}
+		}
+		// No team admission. Leave all other protocols and unselected accounts
+		// alone. Only an eligible Claude dispatch can activate this owner.
+		lease.origin.ClaudeDrainOnly = true
+		pending := &deferredClaudeLease{lease: lease}
+		return context.WithValue(ctx, teamRequestContextKey{}, pending), pending.release, nil
 	}
 	if err := r.BeginRequest(ctx, *k.TeamID, k.UserID, k.ID, lease.id); err != nil {
 		return ctx, func() {}, err
@@ -87,8 +92,15 @@ func TeamRequestFromContext(ctx context.Context) *TeamRequest {
 	if ctx == nil {
 		return nil
 	}
-	v, _ := ctx.Value(teamRequestContextKey{}).(*TeamRequest)
-	return v
+	switch v := ctx.Value(teamRequestContextKey{}).(type) {
+	case *TeamRequest:
+		return v
+	case *deferredClaudeLease:
+		if v.active.Load() {
+			return v.lease
+		}
+	}
+	return nil
 }
 func CopyTeamRequestContext(parent, base context.Context) context.Context {
 	if v := TeamRequestFromContext(parent); v != nil {

@@ -304,6 +304,19 @@ describe('CreateAccountModal media entry', () => {
     if (mediaKind === 'video') expect(payload.credentials.openai_capabilities).toEqual(['videos'])
     expect(probeUpstreamBillingMock).not.toHaveBeenCalled()
   })
+
+  it('submits the account stream-only setting on creation', async () => {
+    const wrapper = mountModal()
+    await wrapper.setProps({ mediaKind: 'image' })
+    await flushPromises()
+    await wrapper.get('[data-testid="create-stream-only"]').trigger('click')
+    await wrapper.get('form#create-account-form input[type="text"]').setValue('Stream-only fixture')
+    await wrapper.get('form#create-account-form input[type="password"]').setValue('synthetic-key')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(createAccountMock).toHaveBeenCalledWith(expect.objectContaining({ stream_only: true }))
+    wrapper.unmount()
+  })
 })
 
 describe('CreateAccountModal OpenAI long-context billing', () => {
@@ -1307,6 +1320,27 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
 
     expect(createAccountMock).toHaveBeenCalledTimes(1)
     expect(createAccountMock.mock.calls[0]?.[0]?.extra?.upstream_request_id_header).toBe('X-Oneapi-Request-Id')
+  })
+
+  it('keeps native routing and Azure response headers off by default', async () => {
+    await submitApiKeyAccount('openai')
+    const extra = createAccountMock.mock.calls[0][0].extra
+    expect(extra).not.toHaveProperty('openai_responses_mode')
+    expect(extra).not.toHaveProperty('openai_azure_response_headers')
+  })
+
+  it('can enable Azure response headers without changing automatic routing', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    await selectButtonByText(wrapper, 'API Key')
+    await wrapper.get('form#create-account-form input[type="text"]').setValue('sample')
+    await wrapper.get('form#create-account-form input[type="password"]').setValue('test-api-key')
+    await wrapper.get('[data-testid="openai-azure-response-headers"]').trigger('click')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+    const extra = createAccountMock.mock.calls[0][0].extra
+    expect(extra.openai_azure_response_headers).toBe(true)
+    expect(extra).not.toHaveProperty('openai_responses_mode')
   })
 
   it('omits images_url_to_b64_json from extra by default', async () => {

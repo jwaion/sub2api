@@ -149,8 +149,9 @@ func reserveInflightBalance(
 	// Only a pinned HTTP subscription with no alternate balance route can
 	// bound personal liability at zero. Estimates (including Redis caps) and
 	// multi-turn WebSockets are never proof of a personal spending ceiling.
-	if lease := service.TeamRequestFromContext(ctx); lease.Personal() && req.Kind == service.InflightEstimateToken && personalSubscriptionOnly(apiKey, subscription) {
-		if err := lease.ReservePersonalCharge(ctx, apiKey.UserID, 0); err != nil {
+	if req.Kind == service.InflightEstimateToken && personalSubscriptionOnly(apiKey, subscription) {
+		ctx, err = service.BindPersonalSubscription(ctx, apiKey.UserID)
+		if err != nil {
 			done()
 			return inflightNoop, err
 		}

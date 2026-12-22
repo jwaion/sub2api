@@ -4,6 +4,7 @@
  * browser; use a new ID to announce the feature again in a later release.
  */
 export const NEW_FEATURE_NOTICES = {
+  betaPolicyAllowlists: 'anthropic-beta-policy-allowlists-v1',
   groupPublishedModels: 'group-published-models-control-v1',
   fundsLedger: 'channel-funds-ledger-20261221',
   userRechargeRecords: 'user-recharge-history-20261221',
@@ -17,6 +18,7 @@ export const NEW_FEATURE_NOTICES = {
   codexVideoReadAudio: 'codex-video-read-audio-v1',
   usageDiscountPreview: 'usage-discount-preview-20261214',
  companyCollaboration: 'company-teams-subsites-20261211',
+  substationCenter: 'substation-center-opening-20261222',
   teamWorkspace: 'team-workspace-20261216',
   teamRequests: 'team-access-requests-20261216',
   teamActivity: 'team-activity-20261216',
@@ -93,6 +95,8 @@ export const NEW_FEATURE_NOTICES = {
   channelUltrafastPricing: 'channel-ultrafast-pricing-initial-announcement',
   groupForcedTierOAuthOnly: 'group-forced-tier-oauth-only-initial-announcement',
   groupForceUltrafast: 'group-force-ultrafast-initial-announcement',
+  openaiFollowInbound: 'openai-api-key-follow-inbound-v1',
+  openaiAzureResponseHeaders: 'openai-azure-response-headers-v1',
   passthroughModelFilter: 'openai-passthrough-model-filter-initial-announcement',
   vertexMultiRegion: 'vertex-multi-region-initial-announcement',
   accountEditPlatform: 'account-edit-platform-initial-announcement',
@@ -142,6 +146,7 @@ export const NEW_FEATURE_NOTICES = {
   deepSeekToolPricing: 'group-deepseek-tool-pricing-initial-announcement',
   groupAntiDistillation: 'group-openai-anti-distillation-initial-announcement',
   groupNonStreamAntiDistillation: 'group-nonstream-scoped-anti-distillation-v2',
+  accountAntiDistillation: 'account-nonstream-scoped-anti-distillation-v1',
   channelPricingTransfer: 'channel-pricing-import-export-initial-announcement',
   channelPricingListActions: 'channel-pricing-list-actions-initial-announcement',
   smartOpsSidebar: 'smart-ops-sidebar-visibility-initial-announcement',

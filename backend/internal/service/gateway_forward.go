@@ -521,10 +521,8 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 		}
 		// The client may leave before the first header. Protect the personal
 		// lease before dispatch, using the same pinned account policy as drain.
-		if lease := TeamRequestFromContext(ctx); lease.Personal() {
-			if err := lease.repo.ProtectClaudeDrain(ctx, lease.userID, lease.id); err != nil {
-				return nil, fmt.Errorf("protect Claude stream settlement: %w", err)
-			}
+		if err := ProtectClaudeStream(ctx); err != nil {
+			return nil, fmt.Errorf("protect Claude stream settlement: %w", err)
 		}
 		drain = s.newAnthropicDrain(ctx, c.Request.Context(), account.ID, drainTimeout)
 		defer drain.close()
