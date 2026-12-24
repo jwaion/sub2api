@@ -22,6 +22,15 @@ import (
 	"go.uber.org/zap"
 )
 
+// ProvideSupportTicketService builds the ticket service with its image
+// attachment store rooted at the configured directory (#1418).
+func ProvideSupportTicketService(repo SupportTicketRepository, settings *SettingService, cfg *config.Config, review *SupportTicketAIReviewService) *SupportTicketService {
+	svc := NewSupportTicketService(repo, settings)
+	svc.SetAttachmentStore(NewSupportTicketAttachmentStore(ResolveSupportTicketAttachmentsDir(cfg)))
+	svc.SetAIReviewHook(review)
+	return svc
+}
+
 func ProvideGrokOAuthService(proxyRepo ProxyRepository, oauthClient GrokOAuthClient, cfg *config.Config, redisClient *redis.Client) *GrokOAuthService {
 	svc := NewGrokOAuthService(proxyRepo, oauthClient, cfg)
 	// wire.go is depguard-exempt for redis; construct the Redis session store here.
@@ -781,16 +790,32 @@ func ProvideGeminiCachedContentService(repo GeminiCachedContentRepository, compa
 	return svc
 }
 
+// ProvideScheduledTestServiceWithSettings requires the patrol settings store in
+// the application graph. Wire treats variadic parameters as slices.
+func ProvideScheduledTestServiceWithSettings(
+	plans ScheduledTestPlanRepository,
+	results ScheduledTestResultRepository,
+	templates QualityRuleTemplateRepository,
+	tests *AccountTestService,
+	settings SettingRepository,
+) *ScheduledTestService {
+	return ProvideScheduledTestService(plans, results, templates, tests, settings)
+}
+
 // ProvideScheduledTestService creates ScheduledTestService.
 func ProvideScheduledTestService(
 	planRepo ScheduledTestPlanRepository,
 	resultRepo ScheduledTestResultRepository,
 	templateRepo QualityRuleTemplateRepository,
 	accountTests *AccountTestService,
+	settings ...SettingRepository,
 ) *ScheduledTestService {
 	svc := NewScheduledTestService(planRepo, resultRepo)
 	svc.templateRepo = templateRepo
 	svc.accountTests = accountTests
+	if len(settings) > 0 {
+		svc.settings = settings[0]
+	}
 	if accountTests != nil {
 		svc.qualityModels = svc.accountQualityModels
 	}
@@ -1209,7 +1234,7 @@ var ProviderSet = wire.NewSet(
 	NewPelicanGroupTestService,
 	NewControlledExperimentGateway,
 	NewControlledExperimentService,
-	ProvideScheduledTestService,
+	ProvideScheduledTestServiceWithSettings,
 	ProvideScheduledTestRunnerService,
 	NewQualityJudgeService,
 	NewGroupCapacityService,
@@ -1232,7 +1257,8 @@ var ProviderSet = wire.NewSet(
 	ProvideChannelMonitorV2Aggregator,
 	ProvideChannelMonitorV3Service,
 	ProvideChannelMonitorV3Prober,
-	NewSupportTicketService,
+	ProvideSupportTicketService,
+	NewSupportTicketAIReviewService,
 	NewChannelMonitorRequestTemplateService,
 	ProvideUserPlatformQuotaUsageFlusher,
 	NewUsageBillingLaneCombiner,

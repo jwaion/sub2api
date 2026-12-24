@@ -87,7 +87,13 @@ func TestRepairMatureProductionUpgradeAndRollbackBoundary(t *testing.T) {
 				require.NoError(t, db.QueryRowContext(ctx, `SELECT jsonb_build_object('user',(SELECT to_jsonb(u) FROM users u WHERE id=$1),'channels',(SELECT jsonb_agg(to_jsonb(c) ORDER BY id) FROM channels c),'accounts',(SELECT jsonb_agg(jsonb_build_object('domestic_route_probe_at', NULL, 'stream_only', false) || to_jsonb(a) ORDER BY id) FROM accounts a),'ops',(SELECT value FROM settings WHERE key='account_ops_notifications_v1'))::text`, userID).Scan(&raw))
 				return raw
 			}
-			before := snapshot()
+			// Older user rows predate ticket penalties. Fill only absent keys in
+			// the expected snapshot. Upgraded and rolled-back rows stay unmodified.
+			var before string
+			require.NoError(t, db.QueryRowContext(ctx, `SELECT jsonb_set($1::jsonb, '{user}',
+				jsonb_build_object('support_ticket_banned', false,
+					'support_ticket_temp_banned_until', NULL, 'support_ticket_penalty_stage', 0)
+				|| ($1::jsonb -> 'user'))::text`, snapshot()).Scan(&before))
 			var wg sync.WaitGroup
 			errs := make(chan error, 2)
 			for range 2 {
@@ -100,6 +106,11 @@ func TestRepairMatureProductionUpgradeAndRollbackBoundary(t *testing.T) {
 				require.NoError(t, err)
 			}
 			require.JSONEq(t, before, snapshot(), "upgrade cannot alter canonical/account_ops state")
+			var unpenalized bool
+			require.NoError(t, db.QueryRowContext(ctx, `SELECT NOT support_ticket_banned
+				AND support_ticket_temp_banned_until IS NULL AND support_ticket_penalty_stage = 0
+				FROM users WHERE id = $1`, userID).Scan(&unpenalized))
+			require.True(t, unpenalized, "existing and new users must be able to submit tickets")
 			var streamOnly bool
 			require.NoError(t, db.QueryRowContext(ctx, "SELECT stream_only FROM accounts WHERE name='retained-account'").Scan(&streamOnly))
 			require.False(t, streamOnly, "upgrading must preserve non-streaming access")

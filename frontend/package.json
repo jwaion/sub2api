@@ -72,8 +72,7 @@
       "postcss@<8.5.18": ">=8.5.18",
       "dompurify@<3.5.0": ">=3.5.0",
       "decode-uri-component@<0.5.1": "0.5.1",
-      "hast-util-from-html>parse5@<8.1.1": "8.1.1",
-      "hast-util-raw>parse5@<8.1.1": "8.1.1"
+      "parse5@<8.1.1": "8.1.1"
     }
   },
   "engines": {

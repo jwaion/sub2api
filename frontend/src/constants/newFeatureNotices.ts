@@ -4,6 +4,7 @@
  * browser; use a new ID to announce the feature again in a later release.
  */
 export const NEW_FEATURE_NOTICES = {
+  emailCodeProtection: 'email-code-abuse-protection-v1',
   betaPolicyAllowlists: 'anthropic-beta-policy-allowlists-v1',
   groupPublishedModels: 'group-published-models-control-v1',
   fundsLedger: 'channel-funds-ledger-20261221',
@@ -19,6 +20,8 @@ export const NEW_FEATURE_NOTICES = {
   usageDiscountPreview: 'usage-discount-preview-20261214',
  companyCollaboration: 'company-teams-subsites-20261211',
   substationCenter: 'substation-center-opening-20261222',
+  supportTicketUserBan: 'support-ticket-user-ban-20261222',
+  supportTicketAIReview: 'support-ticket-ai-review-20261222',
   teamWorkspace: 'team-workspace-20261216',
   teamRequests: 'team-access-requests-20261216',
   teamActivity: 'team-activity-20261216',
@@ -26,6 +29,7 @@ export const NEW_FEATURE_NOTICES = {
   teamReports: 'team-usage-and-ledger-exports-20261216',
   teamDepositReview: 'team-deposit-review-20261218',
   upstreamPools: 'upstream-pools-shared-capacity-v1',
+  supportTicketAttachments: 'support-ticket-image-attachments-v1',
   persistentProbe: 'iq-persistent-probe-v1',
   geminiUpstreamProtocols: 'gemini-multiple-upstream-protocols-20261211',
   loadBalancer: 'current-site-load-balancer-controller-v1',
@@ -137,6 +141,7 @@ export const NEW_FEATURE_NOTICES = {
   openaiAPIKeyFallback: 'openai-apikey-fallback-initial-announcement',
   dashboardAccountConcurrency: 'dashboard-account-concurrency-initial-announcement',
   ciallo: 'account-quality-ciallo-v1',
+  strictQualityPatrol: 'strict-quality-patrol-v1',
   qualityRetestRest: 'quality-retest-rest-initial-announcement',
   qualityOAuth401Cleanup: 'quality-oauth-401-cleanup-initial-announcement',
   keyRisk: 'key-risk-notices-acknowledgement-initial-announcement',
