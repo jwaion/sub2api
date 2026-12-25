@@ -27,6 +27,54 @@ const openAIWSUsageDrainTimeout = 1200 * time.Millisecond
 
 var errOpenAIWSUsageDrainExpired = errors.New("websocket client usage drain expired")
 
+type openAIWSDeliveryKey struct {
+	groupID, apiKeyID int64
+	responseID        string
+}
+
+// WaitOpenAIWSDelivery only joins a terminal write on this process. The waiter
+// still has to pass all normal ownership, scheduling and admission checks.
+func (s *OpenAIGatewayService) WaitOpenAIWSDelivery(ctx context.Context, key *APIKey, previousID string) error {
+	if key == nil || previousID == "" {
+		return nil
+	}
+	k := openAIWSDeliveryKey{derefGroupID(key.GroupID), key.ID, previousID}
+	if value, ok := s.openaiWSDeliveries.Load(k); ok {
+		done, valid := value.(chan struct{})
+		if !valid || done == nil {
+			return errors.New("invalid websocket delivery state")
+		}
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
+// The client may already be reconnecting while its final write returns. Let
+// that socket wait for publication, without claiming delivery before success.
+func (s *OpenAIGatewayService) deliverOpenAIWSCompletion(ctx context.Context, k openAIWSDeliveryKey, write func() error, publish func()) error {
+	done := make(chan struct{})
+	if _, loaded := s.openaiWSDeliveries.LoadOrStore(k, done); loaded {
+		// A reused ID cannot own another turn's barrier. Keep the normal
+		// post-turn binding path for this duplicate.
+		return write()
+	}
+	defer func() {
+		s.openaiWSDeliveries.Delete(k)
+		close(done)
+	}()
+	if err := write(); err != nil {
+		return err
+	}
+	if ctx.Err() == nil {
+		publish()
+	}
+	return nil
+}
+
 type openAIWSClientRead struct {
 	receivedAt  time.Time
 	messageType coderws.MessageType
@@ -2201,6 +2249,12 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		return lease, nil
 	}
 
+	bindResponse := func(id, connID string) {
+		ttl := s.openAIWSResponseStickyTTL()
+		logOpenAIWSBindResponseAccountWarn(groupID, account.ID, id, stateStore.BindResponseAccount(ctx, groupID, id, account.ID, ttl))
+		stateStore.BindResponseConn(id, connID, ttl)
+	}
+	var responseBound bool
 	var rejectedFieldRetryState *openAIResponsesRejectedFieldRetryState
 	// A successfully admitted generation may have already reached the provider,
 	// including a write with an uncertain result. Later internal retries keep
@@ -2208,6 +2262,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 	latencyGenerationStartedTurn := 0
 	priorityLatencyCtx := ctx
 	sendAndRelay := func(turn int, lease *openAIWSConnLease, payload []byte, payloadBytes int, originalModel string, imageBillingModel string, imageSizeTier string, imageInputSize string, requestedReasoningEffort *string, clientPayload []byte, allowPrevResponseRecovery bool) (forwardResult *OpenAIForwardResult, forwardErr error) {
+		responseBound = false
 		responseModelObserver := &upstreamResponseModelObserver{search: newNativeSearchObservation(account)}
 		defer responseModelObserver.search.emit(ctx)
 		if lease == nil {
@@ -2606,7 +2661,22 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 						clientMessage = stripped
 					}
 				}
-				if err := writeClientMessage(clientMessage); err != nil {
+				// Keep protected node ownership publication after accounting. For
+				// ordinary completions, publish after delivery but before AfterTurn.
+				var writeErr error
+				if (eventType == "response.completed" || eventType == "response.done") &&
+					stateStore != nil && !s.wsNodeOwnerEnabled() && responseID != "" {
+					k := openAIWSDeliveryKey{groupID, apiKeyID, responseID}
+					writeErr = s.deliverOpenAIWSCompletion(ctx, k, func() error {
+						return writeClientMessage(clientMessage)
+					}, func() {
+						bindResponse(responseID, lease.ConnID())
+						responseBound = true
+					})
+				} else {
+					writeErr = writeClientMessage(clientMessage)
+				}
+				if err := writeErr; err != nil {
 					if isOpenAIWSClientDisconnectError(err) {
 						clientDisconnected = true
 						startDrain()
@@ -3598,9 +3668,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		}
 
 		if responseID != "" && stateStore != nil {
-			ttl := s.openAIWSResponseStickyTTL()
-			logOpenAIWSBindResponseAccountWarn(groupID, account.ID, responseID, stateStore.BindResponseAccount(ctx, groupID, responseID, account.ID, ttl))
-			stateStore.BindResponseConn(responseID, connID, ttl)
+			if !responseBound {
+				bindResponse(responseID, connID)
+			}
 			if s.wsNodeOwnerEnabled() && storeDisabled {
 				// AfterTurn above already accounts for the completed model call.
 				// A publication failure closes locally and must never replay it.

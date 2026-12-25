@@ -648,6 +648,7 @@ type OpenAIGatewayService struct {
 	openaiProxyStreamCircuit       *openAIProxyStreamCircuit
 	openaiProxyStreamFailOpenLogAt atomic.Int64
 
+	openaiWSDeliveries                  sync.Map // openAIWSDeliveryKey -> chan struct{} during terminal writes
 	openaiWSFallbackUntil               sync.Map // key: int64(accountID), value: time.Time
 	openaiWSIngressHandshakeCooldown    sync.Map // key: int64(accountID), value: time.Time
 	openaiAccountRuntimeBlockUntil      sync.Map // key: int64(accountID), value: time.Time

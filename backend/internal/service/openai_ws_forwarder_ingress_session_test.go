@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
@@ -92,6 +93,80 @@ func TestOpenAIWSDownstreamWriteContext_CancellationOwnership(t *testing.T) {
 	})
 }
 
+func TestOpenAIWSCompletionDelivery(t *testing.T) {
+	t.Run("invalid state fails closed", func(t *testing.T) {
+		svc := &OpenAIGatewayService{}
+		key := openAIWSDeliveryKey{7, 11, "resp_invalid"}
+		owner := &APIKey{ID: key.apiKeyID, GroupID: &key.groupID}
+		for _, state := range []any{false, (chan struct{})(nil)} {
+			svc.openaiWSDeliveries.Store(key, state)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			err := svc.WaitOpenAIWSDelivery(ctx, owner, key.responseID)
+			cancel()
+			require.EqualError(t, err, "invalid websocket delivery state")
+		}
+	})
+	t.Run("wait until publication", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			svc := &OpenAIGatewayService{}
+			key := openAIWSDeliveryKey{7, 11, "resp_wait"}
+			owner := &APIKey{ID: key.apiKeyID, GroupID: &key.groupID}
+			waited := make(chan error, 1)
+			err := svc.deliverOpenAIWSCompletion(t.Context(), key, func() error {
+				go func() { waited <- svc.WaitOpenAIWSDelivery(t.Context(), owner, key.responseID) }()
+				synctest.Wait()
+				require.Empty(t, waited)
+				return nil
+			}, func() {
+				synctest.Wait()
+				require.Empty(t, waited)
+			})
+			require.NoError(t, err)
+			synctest.Wait()
+			require.Len(t, waited, 1)
+			require.NoError(t, <-waited)
+		})
+	})
+	for _, outcome := range []string{"success", "write error", "canceled"} {
+		t.Run(outcome, func(t *testing.T) {
+			svc := &OpenAIGatewayService{}
+			key := openAIWSDeliveryKey{7, 11, "resp_terminal"}
+			owner := &APIKey{ID: key.apiKeyID, GroupID: &key.groupID}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			stopped, stop := context.WithCancel(context.Background())
+			stop()
+			published := false
+			err := svc.deliverOpenAIWSCompletion(ctx, key, func() error {
+				require.False(t, published)
+				// Only a matching reconnect must wait. A canceled waiter
+				// observes the wait without relying on sleeps or polling.
+				require.ErrorIs(t, svc.WaitOpenAIWSDelivery(stopped, owner, key.responseID), context.Canceled)
+				require.NoError(t, svc.WaitOpenAIWSDelivery(stopped, owner, "resp_other"))
+				require.NoError(t, svc.WaitOpenAIWSDelivery(stopped, &APIKey{ID: 12, GroupID: &key.groupID}, key.responseID))
+				require.NoError(t, svc.WaitOpenAIWSDelivery(stopped, &APIKey{ID: key.apiKeyID}, key.responseID))
+				switch outcome {
+				case "write error":
+					return io.ErrClosedPipe
+				case "canceled":
+					cancel()
+				}
+				return nil
+			}, func() {
+				require.ErrorIs(t, svc.WaitOpenAIWSDelivery(stopped, owner, key.responseID), context.Canceled)
+				published = true
+			})
+			if outcome == "write error" {
+				require.ErrorIs(t, err, io.ErrClosedPipe)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, outcome == "success", published)
+			require.NoError(t, svc.WaitOpenAIWSDelivery(stopped, owner, key.responseID))
+		})
+	}
+}
+
 func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_KeepLeaseAcrossTurns(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -148,9 +223,15 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_KeepLeaseAcrossT
 
 	serverErrCh := make(chan error, 1)
 	turnTerminalCh := make(chan string, 2)
+	boundAtCleanup := make(chan bool, 2)
 	hooks := &OpenAIWSIngressHooks{
 		AfterTurn: func(_ int, result *OpenAIForwardResult, turnErr error) {
 			if turnErr == nil && result != nil {
+				// Cleanup may block while a different socket continues this ID.
+				store := svc.getOpenAIWSStateStore()
+				id, err := store.GetResponseAccount(context.Background(), 0, result.RequestID)
+				conn, ok := store.GetResponseConn(result.RequestID)
+				boundAtCleanup <- err == nil && id == account.ID && ok && conn != ""
 				turnTerminalCh <- result.UpstreamTerminalEvent
 			}
 		},
@@ -227,6 +308,8 @@ func TestOpenAIGatewayService_ProxyResponsesWebSocketFromClient_KeepLeaseAcrossT
 	require.Equal(t, "resp_ingress_turn_2", gjson.GetBytes(secondTurnEvent, "response.id").String())
 	require.Equal(t, "response.completed", <-turnTerminalCh, "首轮 turn 应保留成功终态")
 	require.Equal(t, "response.completed", <-turnTerminalCh, "第二轮 turn 应保留成功终态")
+	require.True(t, <-boundAtCleanup, "first response must be routable before cleanup")
+	require.True(t, <-boundAtCleanup, "second response must be routable before cleanup")
 
 	_ = clientConn.Close(coderws.StatusNormalClosure, "done")
 
