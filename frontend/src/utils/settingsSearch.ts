@@ -20,6 +20,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { tab: 'gateway', id: 'overload-cooldown', titleKey: 'admin.settings.overloadCooldown.title' },
   { tab: 'gateway', id: 'rate-limit429cooldown', titleKey: 'admin.settings.rateLimit429Cooldown.title' },
   { tab: 'gateway', id: 'openai-response-header-timeout', titleKey: 'admin.settings.openaiResponseHeaderTimeout.title' },
+  { tab: 'gateway', id: 'openai-websocket-ingress', titleKey: 'admin.settings.openaiWebSocketIngress.title', keywordKeys: ['admin.settings.openaiWebSocketIngress.description'] },
   { tab: 'gateway', id: 'stream-timeout', titleKey: 'admin.settings.streamTimeout.title' },
   { tab: 'gateway', id: 'openai-space-domains', titleKey: 'admin.settings.openaiSpace.title', keywordKeys: ['admin.settings.openaiSpace.description', 'admin.settings.openaiSpace.add'] },
   { tab: 'gateway', id: 'anthropic-disconnect-drain', titleKey: 'admin.settings.anthropicDisconnectDrain.title', keywordKeys: ['admin.settings.anthropicDisconnectDrain.description', 'admin.settings.anthropicDisconnectDrain.accountIds'] },
