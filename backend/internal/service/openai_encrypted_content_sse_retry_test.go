@@ -171,7 +171,8 @@ func TestEncryptedSSERetryEligibility(t *testing.T) {
 		{"null is not a rejected ciphertext", `[{"type":"reasoning","encrypted_content":null}]`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.allowed, openAICanRecoverEncryptedReasoningSSE([]byte(`{"input":`+tc.input+`}`)))
+			digest, _, _ := locateOpenAISSERejection([]byte(`{"input":`+tc.input+`}`), []byte(encryptedSSERetryFailure))
+			require.Equal(t, tc.allowed, digest != "")
 		})
 	}
 }
@@ -182,7 +183,9 @@ func TestEncryptedSSERetryCanceledOrCommitted(t *testing.T) {
 			c, rec := newStreamLineageTestContext("synthetic-sse-guard")
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			ctx = context.WithValue(ctx, openAIEncryptedContentRecoveryContextKey{}, openAIEncryptedContentRecoveryPolicy{body: []byte(streamLineageTestBody)})
+			ctx = context.WithValue(ctx, openAIEncryptedContentRecoveryContextKey{}, openAIEncryptedContentRecoveryPolicy{
+				body: []byte(streamLineageTestBody), recovery: &openAISSERecovery{settings: parseOpenAISSERecoverySettings(nil)}, retryAllowed: true,
+			})
 			if canceled {
 				cancel()
 			} else {

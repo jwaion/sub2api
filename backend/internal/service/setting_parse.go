@@ -339,6 +339,7 @@ func (s *SettingService) InitializeDefaultSettings(ctx context.Context) error {
 		SettingKeyExcelBPSImageTTLMinutes:               "30",
 	}
 
+	parseOpenAISSERecoverySettings(nil).writeTo(defaults)
 	return s.settingRepo.SetMultiple(ctx, defaults)
 }
 
@@ -922,6 +923,7 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 	result.OpenAI409OmitEncryptedHistoryEnabled = settings[SettingKeyOpenAI409OmitEncryptedHistoryEnabled] == "true"
 	result.OpenAISameUserContinuationEnabled = settings[SettingKeyOpenAISameUserContinuationEnabled] == "true"
 	result.OpenAI400OmitEncryptedHistoryEnabled = settings[SettingKeyOpenAI400OmitEncryptedHistoryEnabled] == "true"
+	result.OpenAISSERecovery = parseOpenAISSERecoverySettings(settings)
 
 	// Available channels feature (default: disabled; strict true)
 	result.AvailableChannelsEnabled = settings[SettingKeyAvailableChannelsEnabled] == "true"

@@ -435,6 +435,7 @@ func (h *SettingHandler) GetSettings(c *gin.Context) {
 		OpenAI409OmitEncryptedHistoryEnabled: settings.OpenAI409OmitEncryptedHistoryEnabled,
 		OpenAISameUserContinuationEnabled:    settings.OpenAISameUserContinuationEnabled,
 		OpenAI400OmitEncryptedHistoryEnabled: settings.OpenAI400OmitEncryptedHistoryEnabled,
+		OpenAISSERecoverySettings:            settings.OpenAISSERecovery,
 
 		AvailableChannelsEnabled:         settings.AvailableChannelsEnabled,
 		PelicanShowcaseEnabled:           settings.PelicanShowcaseEnabled,

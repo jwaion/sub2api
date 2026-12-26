@@ -132,6 +132,7 @@ export const NEW_FEATURE_NOTICES = {
   openaiSameUserContinuation: 'openai-same-user-continuation',
   openaiWebSocketIngress: 'openai-websocket-ingress-adaptive-v1',
   openai400OmitEncryptedHistory: 'openai-400-omit-encrypted-history-beta',
+  openaiSSERecovery: 'openai-sse-encrypted-history-recovery',
   userIdCopy: 'user-id-copy-initial-announcement',
   accountAverageCache: 'account-average-cache-initial-announcement',
   pelicanRandomQuestionBank: 'pelican-random-question-bank',

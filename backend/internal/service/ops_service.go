@@ -599,6 +599,7 @@ func sanitizeOpsUpstreamErrors(entry *OpsInsertErrorLogInput) error {
 	for i, ev := range events {
 		out := *ev
 		out.EncryptedHistory400 = sanitizeOpenAI400HistoryDiagnostic(out.EncryptedHistory400)
+		out.SSERecovery = sanitizeOpenAISSERecoveryDiagnostic(out.SSERecovery)
 		normalizeOpsUpstreamProxyAttribution(&out)
 		// Only boundOpsUpstreamErrors may stamp this; never trust caller input.
 		out.DroppedEarlierAttempts = 0

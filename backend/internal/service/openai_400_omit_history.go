@@ -22,6 +22,12 @@ func (s *SettingService) IsOpenAI400OmitEncryptedHistoryEnabled(ctx context.Cont
 // existing precise recovery declined or used its budget. Never an SSE terminal,
 // transport error, arbitrary 400, account failover or initial selection retry.
 func (s *OpenAIGatewayService) prepareOpenAI400HistoryRecovery(ctx context.Context, c *gin.Context, account *Account, body []byte, attempts int) (context.Context, []byte, bool) {
+	return s.prepareOpenAIHistoryRecovery(ctx, c, account, body, attempts, false)
+}
+
+// Share owner, delivery and request-integrity checks. SSE authorization is
+// independent of the HTTP 400 switch and never writes a 400 diagnostic.
+func (s *OpenAIGatewayService) prepareOpenAIHistoryRecovery(ctx context.Context, c *gin.Context, account *Account, body []byte, attempts int, sse bool) (context.Context, []byte, bool) {
 	r := openAIAgentRecoveryFromContext(ctx)
 	d := &OpenAI400HistoryDiagnostic{}
 	if r != nil {
@@ -29,7 +35,7 @@ func (s *OpenAIGatewayService) prepareOpenAI400HistoryRecovery(ctx context.Conte
 	}
 	refuse := func(reason string) (context.Context, []byte, bool) {
 		d.Decision = reason
-		if c != nil {
+		if !sse && c != nil {
 			c.Set(openAI400HistoryDiagnosticKey, d)
 		}
 		return ctx, body, false
@@ -38,13 +44,13 @@ func (s *OpenAIGatewayService) prepareOpenAI400HistoryRecovery(ctx context.Conte
 		(c.Request != nil && c.Request.Context().Err() != nil) || openAIStreamClientOutputStarted(c, false) {
 		return refuse("canceled_or_output_started")
 	}
-	if d.Applied || attempts >= 3 {
+	if d.Applied || attempts >= 3 || (sse && attempts != 1) {
 		return refuse("retry_exhausted")
 	}
 	if s.openAILegacyCompatibility() {
 		return refuse("legacy_compatibility")
 	}
-	if s == nil || !s.settingService.IsOpenAI400OmitEncryptedHistoryEnabled(ctx) {
+	if s == nil || (!sse && !s.settingService.IsOpenAI400OmitEncryptedHistoryEnabled(ctx)) {
 		return refuse("disabled")
 	}
 	if r == nil || r.keyID <= 0 || r.session == "" || r.model == "" || r.disallowLearning ||
@@ -112,7 +118,9 @@ func (s *OpenAIGatewayService) prepareOpenAI400HistoryRecovery(ctx context.Conte
 	}
 	next.items = openAIAgentRecoveryItemDigests(clean)
 	d.Applied, d.Decision = true, "same_account_retry_scheduled"
-	c.Set(openAI400HistoryDiagnosticKey, d)
+	if !sse {
+		c.Set(openAI400HistoryDiagnosticKey, d)
+	}
 	return context.WithValue(ctx, openAIAgentRecoveryContextKey{}, &next), clean, true
 }
 

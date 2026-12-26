@@ -701,6 +701,12 @@ export interface SystemSettings {
   openai_409_omit_encrypted_history_enabled: boolean;
   openai_same_user_continuation_enabled: boolean;
   openai_400_omit_encrypted_history_enabled: boolean;
+  openai_sse_recovery_enabled: boolean;
+  openai_sse_recovery_precise_enabled: boolean;
+  openai_sse_recovery_lossy_enabled: boolean;
+  openai_sse_recovery_next_turn_enabled: boolean;
+  openai_sse_recovery_cross_thread_enabled: boolean;
+  openai_sse_recovery_ttl_hours: number;
 
   // Per-platform account auto-pause thresholds (100 = disabled)
   account_scheduling_thresholds: AccountSchedulingThresholdsMap;
@@ -1121,6 +1127,12 @@ export interface UpdateSettingsRequest {
   openai_409_omit_encrypted_history_enabled?: boolean;
   openai_same_user_continuation_enabled?: boolean;
   openai_400_omit_encrypted_history_enabled?: boolean;
+  openai_sse_recovery_enabled?: boolean;
+  openai_sse_recovery_precise_enabled?: boolean;
+  openai_sse_recovery_lossy_enabled?: boolean;
+  openai_sse_recovery_next_turn_enabled?: boolean;
+  openai_sse_recovery_cross_thread_enabled?: boolean;
+  openai_sse_recovery_ttl_hours?: number;
   account_scheduling_thresholds?: AccountSchedulingThresholdsMap;
   enable_identity_patch?: boolean;
   identity_patch_prompt?: string;

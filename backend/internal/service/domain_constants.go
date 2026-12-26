@@ -598,6 +598,13 @@ const (
 	SettingKeyOpenAISameUserContinuationEnabled    = "openai_same_user_continuation_enabled"
 	SettingKeyOpenAI400OmitEncryptedHistoryEnabled = "openai_400_omit_encrypted_history_enabled"
 
+	SettingKeyOpenAISSERecoveryEnabled            = "openai_sse_recovery_enabled"
+	SettingKeyOpenAISSERecoveryPreciseEnabled     = "openai_sse_recovery_precise_enabled"
+	SettingKeyOpenAISSERecoveryLossyEnabled       = "openai_sse_recovery_lossy_enabled"
+	SettingKeyOpenAISSERecoveryNextTurnEnabled    = "openai_sse_recovery_next_turn_enabled"
+	SettingKeyOpenAISSERecoveryCrossThreadEnabled = "openai_sse_recovery_cross_thread_enabled"
+	SettingKeyOpenAISSERecoveryTTLHours           = "openai_sse_recovery_ttl_hours"
+
 	// SettingKeyAvailableChannelsEnabled is a DB-backed soft switch for the "Available Channels"
 	// user-facing aggregate view. When false: user endpoint returns an empty list and the
 	// sidebar entry is hidden. Defaults to false (opt-in feature).

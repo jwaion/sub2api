@@ -31,7 +31,7 @@ vi.mock('vue-i18n', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue-i18n')>()
   return {
     ...actual,
-    useI18n: () => ({ t: (key: string) => key })
+    useI18n: () => ({ t: (key: string) => key, te: (key: string) => !key.endsWith('.not_recognized') })
   }
 })
 
@@ -84,6 +84,50 @@ describe('OpsErrorDetailModal', () => {
     expect(wrapper.findAll('pre')).toHaveLength(2)
     expect(wrapper.text()).not.toContain('admin.ops.errorDetail.payloads.upstream_detail')
     expect(wrapper.find('[data-testid="error-detail-reported-headers"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="error-detail-sse-recovery"]').exists()).toBe(false)
+  })
+
+  it('shows each SSE decision separately from scheduling and next-turn recording', async () => {
+    mocks.getRequestErrorDetail.mockResolvedValue({
+      id: 9,
+      status_code: 400,
+      phase: 'request',
+      upstream_errors: JSON.stringify([
+        null,
+        { kind: 'http_error' },
+        { account_id: 12, sse_recovery: {
+          decision: 'retry_precise', reason: 'matched_item', event: 'response.failed',
+          heartbeat_only: true, output_started: false, has_usage: false,
+          execution_risk: false, retry_scheduled: true, next_turn_recorded: true, filtered_items: 1
+        } },
+        { account_id: 12, sse_recovery: {
+          decision: 'skipped', reason: 'output_started', event: 'error',
+          output_started: true, has_usage: true, retry_scheduled: false, next_turn_recorded: true
+        } },
+        { sse_recovery: { decision: 'not_recognized', reason: 'private-value', event: 'private-event' } }
+      ])
+    })
+    const wrapper = shallowMount(OpsErrorDetailModal, {
+      props: { show: true, errorId: 9, errorType: 'request' },
+      global: { stubs: { BaseDialog: { template: '<div><slot /></div>' }, Icon: true } }
+    })
+    await flushPromises()
+    const panel = wrapper.get('[data-testid="error-detail-sse-recovery"]')
+    expect(panel.text()).toContain('response.failed')
+    expect(panel.text()).toContain('admin.ops.errorDetail.sseRecovery.decision.retry_precise')
+    expect(panel.text()).toContain('admin.ops.errorDetail.sseRecovery.reason.output_started')
+    expect(panel.text()).not.toContain('decision.recovered')
+    expect(panel.text()).not.toContain('private-')
+    expect(panel.text()).toContain('admin.ops.errorDetail.sseRecovery.reason.unknown')
+    const rows = panel.findAll('dl')
+    expect(rows).toHaveLength(3)
+    expect(rows[0].findAll('dd').map(cell => cell.text())).toEqual([
+      'common.yes', 'common.no', 'common.no', 'common.no', 'common.yes', 'common.yes', '1'
+    ])
+    expect(rows[1].findAll('dd').map(cell => cell.text())).toEqual([
+      '—', 'common.yes', '—', 'common.yes', 'common.no', 'common.yes', '—'
+    ])
+    wrapper.unmount()
   })
 
   it('shows the identity headers that were reported upstream and copies them', async () => {

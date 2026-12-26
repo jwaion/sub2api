@@ -13,7 +13,21 @@ export interface OpsRequestOptions {
   signal?: AbortSignal
 }
 
+export interface OpsSSERecoveryDiagnostic {
+  decision: string
+  reason?: string
+  event?: 'error' | 'response.failed'
+  heartbeat_only: boolean
+  output_started: boolean
+  execution_risk: boolean
+  has_usage: boolean
+  retry_scheduled: boolean
+  next_turn_recorded: boolean
+  filtered_items: number
+}
+
 export type OpsUpstreamErrorEvent = {
+  sse_recovery?: OpsSSERecoveryDiagnostic
   encrypted_history_400?: {
     applied: boolean
     after_409: boolean

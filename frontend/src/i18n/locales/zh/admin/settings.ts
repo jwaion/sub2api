@@ -694,6 +694,21 @@ export default {
         saveFailed: '保存 OpenCode Go 用量刷新设置失败'
       },
       gatewayForwarding: {
+        sseRecovery: {
+          title: '流式加密历史自动恢复（SSE）',
+          hint: '仅用于原生 OpenAI Responses 流内的加密错误。输出前可在同一账号重试一次，已有输出或执行状态不明时不重放。保存后对新请求生效，不影响 HTTP 400 和 409 的独立设置。',
+          precise: '输出前精准重试',
+          preciseHint: '仅移除能唯一定位的失效推理密文，保留摘要、消息和工具结果。',
+          lossy: '允许有损恢复',
+          lossyHint: '默认关闭。仅在可读内容足以续接时省略旧密文，可能丢失部分上下文。保留当前任务和已完成的工具调用关系。',
+          nextTurn: '下一轮自动恢复',
+          nextTurnHint: '本轮失败后记录已确认的失效项。客户端重试或继续对话时，过滤再次提交的相同失效密文。',
+          crossThread: '跨线程共享精准匹配记录',
+          crossThreadHint: '仅限同一用户、分组、API Key 和上游路线，帮助主线程与子代理避免重复报错。需开启下一轮自动恢复。',
+          ttl: '失效记录有效期（小时）',
+          ttlHint: '1–168 小时，默认 24 小时。',
+          ttlInvalid: '请将失效记录有效期设为 1 到 168 之间的整数小时。'
+        },
         omitEncryptedHistory409: '409 省略加密内容',
         omitEncryptedHistory409Hint: '默认关闭。HTTP Responses 和已确认当前轮尚未发送的 WebSocket 可基于现存可读任务及已完成工具结果，自动选择合格账号并在需要时建立新的上游会话；旧不可读历史可能丢失，无需确认或重开客户端会话。启用后，成功交付的任务可在内部共享存储保留最多 30 分钟的可读上下文，每个用户/API Key 最多八条、合计 512 KiB，仅供同一任务恢复，不写正文日志。无可读线索、交付未确认和存储故障仍受保护。不会自动重放已发送的生成或已完成工具，不能保证上游接受。',
         sameUserContinuation: '同一用户跨 Key、跨分组续聊',

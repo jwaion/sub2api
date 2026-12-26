@@ -1,8 +1,10 @@
 package handler
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,6 +12,76 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+func TestOpenAIQueueHeartbeatPreservesPreOutputRecovery(t *testing.T) {
+	for _, slot := range []string{"user", "account"} {
+		t.Run(slot, func(t *testing.T) {
+			cache := &helperConcurrencyCacheStub{waitAllowed: true, userSeq: []bool{false, true}, accountSeq: []bool{false, true}}
+			helper := NewConcurrencyHelper(service.NewConcurrencyService(cache), SSEPingFormatComment, 5*time.Millisecond)
+			c, rec := newHelperTestContext(http.MethodPost, "/v1/responses")
+			defer service.WrapOpenAIResponsesHeaderWait(c, true)()
+			before := service.OpenAICompactKeepaliveAdjustedWrittenSize(c)
+			var release func()
+			var err error
+			started := false
+			if slot == "user" {
+				release, err = helper.acquireUserSlotWithWaitTimeout(c, 1, 1, 0, 0, time.Second, true, &started)
+			} else {
+				release, err = helper.AcquireAccountSlotWithWaitTimeout(c, 1, 1, time.Second, true, &started)
+			}
+			require.NoError(t, err)
+			defer release()
+			require.True(t, started)
+			require.True(t, rec.Flushed)
+			require.True(t, c.Writer.Written())
+			require.Contains(t, rec.Body.String(), string(SSEPingFormatComment))
+			require.Equal(t, -1, before)
+			require.Equal(t, before, service.OpenAICompactKeepaliveAdjustedWrittenSize(c), "queue pings are not model output")
+			prefix := rec.Body.String()
+			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "code": "invalid_encrypted_content", "message": "rejected"}})
+			require.Equal(t, http.StatusOK, rec.Code)
+			require.Equal(t, "text/event-stream", rec.Header().Get("Content-Type"))
+			require.Equal(t, 1, strings.Count(rec.Body.String(), "event: response.failed"))
+			require.Contains(t, rec.Body.String(), "invalid_encrypted_content")
+			require.Equal(t, rec.Body.Len()-len(prefix), service.OpenAICompactKeepaliveAdjustedWrittenSize(c))
+			require.False(t, openAIForwardMayFailover(c, before, &service.UpstreamFailoverError{}))
+		})
+	}
+}
+
+type queueHeartbeatFailureWriter struct {
+	gin.ResponseWriter
+	failFlush bool
+}
+
+func (w *queueHeartbeatFailureWriter) Write(p []byte) (int, error) {
+	if !w.failFlush {
+		return w.ResponseWriter.Write(p[:1])
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *queueHeartbeatFailureWriter) FlushError() error { return io.ErrClosedPipe }
+
+func TestOpenAIQueueHeartbeatRejectsFailedDelivery(t *testing.T) {
+	for _, failFlush := range []bool{false, true} {
+		c, _ := newHelperTestContext(http.MethodPost, "/v1/responses")
+		c.Writer = &queueHeartbeatFailureWriter{ResponseWriter: c.Writer, failFlush: failFlush}
+		cleanup := service.WrapOpenAIResponsesHeaderWait(c, true)
+		t.Cleanup(cleanup)
+		helper := NewConcurrencyHelper(service.NewConcurrencyService(&helperConcurrencyCacheStub{}), SSEPingFormatComment, time.Millisecond)
+		started := false
+		release, err := helper.AcquireAccountSlotWithWaitTimeout(c, 1, 1, 150*time.Millisecond, true, &started)
+		require.Nil(t, release)
+		if failFlush {
+			require.ErrorIs(t, err, io.ErrClosedPipe)
+			require.True(t, service.OpenAIHeaderWaitDisconnected(c))
+		} else {
+			require.ErrorIs(t, err, io.ErrShortWrite)
+		}
+		require.GreaterOrEqual(t, service.OpenAICompactKeepaliveAdjustedWrittenSize(c), 0)
+	}
+}
 
 func TestConcurrencyWaitPingInterval(t *testing.T) {
 	for _, slotType := range []string{"user", "account"} {

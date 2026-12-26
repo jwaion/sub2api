@@ -21,15 +21,22 @@ var openAIEncryptedRelayTrace = regexp.MustCompile(`^（traceid: [0-9a-fA-F]{32}
 var openAIEncryptedLocator = regexp.MustCompile(`^The encrypted content ([A-Za-z0-9_-]{4})\.\.\.([A-Za-z0-9_-]{4}) could not be verified\. Reason: Encrypted content could not be decrypted or parsed\.$`)
 
 func openAIEncryptedRejectionFields(rejection []byte) (string, string) {
+	root := openAIEncryptedRejectionObject(rejection)
+	return root.Get("code").String(), root.Get("message").String()
+}
+
+// Also expose the validated error object to SSE so that a conflicting param
+// can veto a locator, including inside a supported relay envelope.
+func openAIEncryptedRejectionObject(rejection []byte) gjson.Result {
 	if len(rejection) > 65536 || !openAIEncryptedJSONUnambiguous(rejection) {
-		return "", ""
+		return gjson.Result{}
 	}
 	root := gjson.ParseBytes(rejection)
 	if root.Get("error").IsObject() && root.Get("response.error").IsObject() {
-		return "", ""
+		return gjson.Result{}
 	}
 	if (root.Get("error").IsObject() || root.Get("response.error").IsObject()) && (root.Get("code").Exists() || root.Get("message").Exists()) {
-		return "", ""
+		return gjson.Result{}
 	}
 	if root.Get("response.error").IsObject() {
 		root = root.Get("response.error")
@@ -43,28 +50,28 @@ func openAIEncryptedRejectionFields(rejection []byte) (string, string) {
 		message := root.Get("message")
 		if message.Type != gjson.String || !strings.HasPrefix(message.String(), "{") ||
 			(root.Get("param").Exists() && root.Get("param").Type != gjson.Null) {
-			return "", ""
+			return gjson.Result{}
 		}
 		decoder := json.NewDecoder(strings.NewReader(message.String()))
 		var inner json.RawMessage
 		if err := decoder.Decode(&inner); err != nil || !openAIEncryptedJSONUnambiguous(inner) {
-			return "", ""
+			return gjson.Result{}
 		}
 		suffix := strings.TrimSpace(message.String()[decoder.InputOffset():])
 		if suffix != "" && !openAIEncryptedRelayTrace.MatchString(suffix) {
-			return "", ""
+			return gjson.Result{}
 		}
 		envelope := gjson.ParseBytes(inner)
 		if !envelope.Get("error").IsObject() || envelope.Get("response").Exists() ||
 			envelope.Get("code").Exists() || envelope.Get("message").Exists() {
-			return "", ""
+			return gjson.Result{}
 		}
 		root = envelope.Get("error") // One layer only; nested wrappers stay invalid.
 	}
 	if root.Get("code").Type != gjson.String || (root.Get("message").Exists() && root.Get("message").Type != gjson.String) {
-		return "", ""
+		return gjson.Result{}
 	}
-	return root.Get("code").String(), root.Get("message").String()
+	return root
 }
 
 // Only called on a rejection, never on the successful request hot path.

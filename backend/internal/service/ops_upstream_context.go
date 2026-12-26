@@ -582,12 +582,64 @@ func openAI400HistoryDiagnostic(c *gin.Context) *OpenAI400HistoryDiagnostic {
 	return sanitizeOpenAI400HistoryDiagnostic(d)
 }
 
+const openAISSERecoveryDiagnosticKey = "openai_sse_recovery_diagnostic"
+
+// OpenAISSERecoveryDiagnostic describes the decision for one attempt. A scheduled
+// retry or a saved rejection is not evidence that the conversation recovered.
+// Never include upstream text, item IDs, ciphertext or digests here.
+type OpenAISSERecoveryDiagnostic struct {
+	Decision         string `json:"decision"`
+	Reason           string `json:"reason,omitempty"`
+	Event            string `json:"event,omitempty"`
+	HeartbeatOnly    bool   `json:"heartbeat_only"`
+	OutputStarted    bool   `json:"output_started"`
+	ExecutionRisk    bool   `json:"execution_risk"`
+	HasUsage         bool   `json:"has_usage"`
+	RetryScheduled   bool   `json:"retry_scheduled"`
+	NextTurnRecorded bool   `json:"next_turn_recorded"`
+	FilteredItems    int    `json:"filtered_items"`
+}
+
+func sanitizeOpenAISSERecoveryDiagnostic(d *OpenAISSERecoveryDiagnostic) *OpenAISSERecoveryDiagnostic {
+	if d == nil {
+		return nil
+	}
+	switch d.Decision {
+	case "disabled", "skipped", "retry_precise", "retry_lossy", "remembered", "filtered", "recovered", "failed":
+	default:
+		return nil
+	}
+	out := *d
+	switch out.Reason {
+	case "", "disabled", "output_started", "usage_observed", "execution_risk", "disconnected", "retry_exhausted",
+		"precise_disabled", "lossy_disabled", "protected_history", "ambiguous_history", "unmatched",
+		"invalid_rejection", "unsafe_history", "rejected_reasoning", "matched_item", "history_omitted",
+		"not_eligible", "route_changed", "next_turn", "unknown":
+	default:
+		out.Reason = "unknown"
+	}
+	if out.Event != "error" && out.Event != "response.failed" {
+		out.Event = ""
+	}
+	if out.FilteredItems < 0 {
+		out.FilteredItems = 0
+	}
+	return &out
+}
+
+func setOpenAISSERecoveryDiagnostic(c *gin.Context, d *OpenAISSERecoveryDiagnostic) {
+	if c != nil {
+		c.Set(openAISSERecoveryDiagnosticKey, sanitizeOpenAISSERecoveryDiagnostic(d))
+	}
+}
+
 // OpsUpstreamErrorEvent describes one upstream error attempt during a single gateway request.
 // It is stored in ops_error_logs.upstream_errors as a JSON array.
 type OpsUpstreamErrorEvent struct {
-	EncryptedHistory400 *OpenAI400HistoryDiagnostic `json:"encrypted_history_400,omitempty"`
-	AuthConnectionID    string                      `json:"auth_connection_id,omitempty"`
-	AtUnixMs            int64                       `json:"at_unix_ms,omitempty"`
+	SSERecovery         *OpenAISSERecoveryDiagnostic `json:"sse_recovery,omitempty"`
+	EncryptedHistory400 *OpenAI400HistoryDiagnostic  `json:"encrypted_history_400,omitempty"`
+	AuthConnectionID    string                       `json:"auth_connection_id,omitempty"`
+	AtUnixMs            int64                        `json:"at_unix_ms,omitempty"`
 
 	// Passthrough 表示本次请求是否命中“原样透传（仅替换认证）”分支。
 	// 该字段用于排障与灰度评估；存入 JSON，不涉及 DB schema 变更。
@@ -656,6 +708,11 @@ func appendOpsUpstreamError(c *gin.Context, ev OpsUpstreamErrorEvent) {
 	if c == nil {
 		return
 	}
+	if ev.SSERecovery == nil {
+		v, _ := c.Get(openAISSERecoveryDiagnosticKey)
+		ev.SSERecovery, _ = v.(*OpenAISSERecoveryDiagnostic)
+	}
+	ev.SSERecovery = sanitizeOpenAISSERecoveryDiagnostic(ev.SSERecovery)
 	if ev.EncryptedHistory400 == nil {
 		ev.EncryptedHistory400 = openAI400HistoryDiagnostic(c)
 	} else {
