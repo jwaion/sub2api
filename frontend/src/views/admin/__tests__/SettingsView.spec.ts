@@ -3638,6 +3638,100 @@ describe("admin SettingsView payment visible method controls", () => {
     expect(payload.openai_409_omit_encrypted_history_enabled).toBe(false);
   });
 
+  it("keeps SSE recovery defaults and sends only changed switches across saves", async () => {
+    const wrapper = mountView();
+    await flushPromises();
+    await openGatewayTab(wrapper);
+    const toggle = (suffix = "") =>
+      wrapper.get<HTMLInputElement>(`[data-testid="openai-sse-recovery${suffix}-toggle"]`);
+    const ttl = wrapper.get<HTMLInputElement>("#openai-sse-recovery-ttl-hours");
+    const save = async () => {
+      await wrapper.find("form").trigger("submit.prevent");
+      await flushPromises();
+      return updateSettings.mock.calls.at(-1)?.[0];
+    };
+    expect(toggle().element.checked).toBe(true);
+    expect(toggle("-precise").element.checked).toBe(true);
+    expect(toggle("-lossy").element.checked).toBe(false);
+    expect(toggle("-next-turn").element.checked).toBe(true);
+    expect(toggle("-cross-thread").element.checked).toBe(true);
+    expect(ttl.element.value).toBe("24");
+    expect(Object.keys(await save()).filter(key => key.startsWith("openai_sse_recovery_"))).toEqual([]);
+
+    await toggle("-next-turn").setValue(false);
+    expect(toggle("-cross-thread").element.disabled).toBe(true);
+    expect(ttl.element.disabled).toBe(true);
+    expect(toggle("-precise").element.disabled).toBe(false);
+    await toggle("-next-turn").setValue(true);
+    await toggle("-lossy").setValue(true);
+    await ttl.setValue("168");
+    expect(await save()).toMatchObject({
+      openai_sse_recovery_lossy_enabled: true,
+      openai_sse_recovery_ttl_hours: 168,
+      openai_400_omit_encrypted_history_enabled: false,
+      openai_409_omit_encrypted_history_enabled: false,
+    });
+
+    await toggle().setValue(false);
+    for (const suffix of ["-precise", "-lossy", "-next-turn", "-cross-thread"]) {
+      expect(toggle(suffix).element.disabled).toBe(true);
+    }
+    expect(ttl.element.disabled).toBe(true);
+    const off = await save();
+    expect(off.openai_sse_recovery_enabled).toBe(false);
+    expect(off).not.toHaveProperty("openai_sse_recovery_lossy_enabled");
+    expect(off).not.toHaveProperty("openai_sse_recovery_ttl_hours");
+    await toggle().setValue(true);
+    expect(toggle("-lossy").element.checked).toBe(true);
+    expect(ttl.element.value).toBe("168");
+    expect((await save()).openai_sse_recovery_enabled).toBe(true);
+  });
+
+  it("honors stored SSE preferences and rejects invalid TTLs without blocking shutdown", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      openai_sse_recovery_enabled: false,
+      openai_sse_recovery_precise_enabled: false,
+      openai_sse_recovery_lossy_enabled: true,
+      openai_sse_recovery_next_turn_enabled: false,
+      openai_sse_recovery_cross_thread_enabled: false,
+      openai_sse_recovery_ttl_hours: 12,
+    });
+    const wrapper = mountView();
+    await flushPromises();
+    await openGatewayTab(wrapper);
+    const master = wrapper.get<HTMLInputElement>("#openai-sse-recovery");
+    const next = wrapper.get<HTMLInputElement>("#openai-sse-recovery-next-turn");
+    const ttl = wrapper.get<HTMLInputElement>("#openai-sse-recovery-ttl-hours");
+    expect(master.element.checked).toBe(false);
+    expect(ttl.element.value).toBe("12");
+    await master.setValue(true);
+    expect(next.element.checked).toBe(false);
+    expect(ttl.element.disabled).toBe(true);
+    expect(wrapper.get<HTMLInputElement>("#openai-sse-recovery-lossy").element.checked).toBe(true);
+    await next.setValue(true);
+    await wrapper.get("#openai-sse-recovery-cross-thread").setValue(true);
+    await wrapper.get("#openai-sse-recovery-precise").setValue(true);
+    for (const invalid of ["", "0", "169", "1.5"]) {
+      await ttl.setValue(invalid);
+      await wrapper.find("form").trigger("submit.prevent");
+      await flushPromises();
+      expect(showError).toHaveBeenCalledWith("admin.settings.gatewayForwarding.sseRecovery.ttlInvalid");
+      expect(updateSettings).not.toHaveBeenCalled();
+    }
+    await next.setValue(false);
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(ttl.element.value).toBe("12");
+    const payload = updateSettings.mock.calls.at(-1)?.[0];
+    expect(payload).toMatchObject({
+      openai_sse_recovery_enabled: true,
+      openai_sse_recovery_precise_enabled: true,
+      openai_sse_recovery_cross_thread_enabled: true,
+    });
+    expect(payload).not.toHaveProperty("openai_sse_recovery_ttl_hours");
+  });
+
   it("loads and saves the OpenAI Responses first-token metric mode", async () => {
     getSettings.mockResolvedValueOnce({
       ...baseSettingsResponse,

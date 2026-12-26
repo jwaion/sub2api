@@ -201,6 +201,9 @@ type SettingService struct {
 	anthropicDrainWriteMu sync.Mutex
 	anthropicDrainRefresh singleflight.Group
 
+	openAISSERecoveryCache   atomic.Pointer[cachedOpenAISSERecoverySettings]
+	openAISSERecoveryRefresh singleflight.Group
+
 	perRequestZeroUsageCache   atomic.Pointer[cachedPerRequestZeroUsagePolicy]
 	perRequestZeroUsageRefresh singleflight.Group
 

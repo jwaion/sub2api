@@ -122,6 +122,7 @@ describe('NewFeatureBadge', () => {
     ['Ciallo manual greeting test', NEW_FEATURE_NOTICES.ciallo],
     ['AI operations proposal cancellation', NEW_FEATURE_NOTICES.aiOpsProposalCancel],
     ['400 encrypted history recovery', NEW_FEATURE_NOTICES.openai400OmitEncryptedHistory],
+    ['SSE encrypted history recovery', NEW_FEATURE_NOTICES.openaiSSERecovery],
     ['managed IP whitelist', NEW_FEATURE_NOTICES.ipRiskManagedWhitelist],
     ['IP access records tab', NEW_FEATURE_NOTICES.ipRiskAccessRecords],
     ['team workspace', NEW_FEATURE_NOTICES.teamWorkspace],

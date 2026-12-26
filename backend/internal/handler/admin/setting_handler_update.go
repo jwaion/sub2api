@@ -393,6 +393,13 @@ type UpdateSettingsRequest struct {
 	OpenAISameUserContinuationEnabled    *bool   `json:"openai_same_user_continuation_enabled"`
 	OpenAI400OmitEncryptedHistoryEnabled *bool   `json:"openai_400_omit_encrypted_history_enabled"`
 
+	OpenAISSERecoveryEnabled            *bool `json:"openai_sse_recovery_enabled"`
+	OpenAISSERecoveryPreciseEnabled     *bool `json:"openai_sse_recovery_precise_enabled"`
+	OpenAISSERecoveryLossyEnabled       *bool `json:"openai_sse_recovery_lossy_enabled"`
+	OpenAISSERecoveryNextTurnEnabled    *bool `json:"openai_sse_recovery_next_turn_enabled"`
+	OpenAISSERecoveryCrossThreadEnabled *bool `json:"openai_sse_recovery_cross_thread_enabled"`
+	OpenAISSERecoveryTTLHours           *int  `json:"openai_sse_recovery_ttl_hours"`
+
 	// Available Channels feature switch (user-facing)
 	AvailableChannelsEnabled *bool `json:"available_channels_enabled"`
 	PublicTransitEnabled     *bool `json:"public_transit_enabled"`
@@ -672,6 +679,20 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	}
 	auditReq := settingsAuditRequest(req)
 	omitted := omittedSettingKeys(sentFields)
+	// An older client must not rewrite switches from a stale snapshot during
+	// a concurrent change. Null is not an explicit switch or retention period.
+	for _, key := range service.OpenAISSERecoverySettingKeys() {
+		if raw, sent := sentFields[key]; !sent {
+			omitted[key] = struct{}{}
+		} else if string(raw) == "null" {
+			response.BadRequest(c, key+" must not be null")
+			return
+		}
+	}
+	if hours := req.OpenAISSERecoveryTTLHours; hours != nil && (*hours < 1 || *hours > service.MaxOpenAISSERecoveryTTLHours) {
+		response.BadRequest(c, "openai_sse_recovery_ttl_hours must be between 1 and 168")
+		return
+	}
 	if _, sent := sentFields[service.SettingKeyPerRequestZeroUsagePolicy]; sent && req.PerRequestZeroUsagePolicy == nil {
 		response.BadRequest(c, "per_request_zero_usage_policy must be an object")
 		return
@@ -2581,6 +2602,14 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			}
 			return previousSettings.OpenAI400OmitEncryptedHistoryEnabled
 		}(),
+		OpenAISSERecovery: service.OpenAISSERecoverySettings{
+			Enabled:            boolValueOrDefault(req.OpenAISSERecoveryEnabled, previousSettings.OpenAISSERecovery.Enabled),
+			PreciseEnabled:     boolValueOrDefault(req.OpenAISSERecoveryPreciseEnabled, previousSettings.OpenAISSERecovery.PreciseEnabled),
+			LossyEnabled:       boolValueOrDefault(req.OpenAISSERecoveryLossyEnabled, previousSettings.OpenAISSERecovery.LossyEnabled),
+			NextTurnEnabled:    boolValueOrDefault(req.OpenAISSERecoveryNextTurnEnabled, previousSettings.OpenAISSERecovery.NextTurnEnabled),
+			CrossThreadEnabled: boolValueOrDefault(req.OpenAISSERecoveryCrossThreadEnabled, previousSettings.OpenAISSERecovery.CrossThreadEnabled),
+			TTLHours:           intValueOrDefault(req.OpenAISSERecoveryTTLHours, previousSettings.OpenAISSERecovery.TTLHours),
+		},
 		AvailableChannelsEnabled: func() bool {
 			if req.AvailableChannelsEnabled != nil {
 				return *req.AvailableChannelsEnabled
@@ -3170,6 +3199,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		OpenAI409OmitEncryptedHistoryEnabled: updatedSettings.OpenAI409OmitEncryptedHistoryEnabled,
 		OpenAISameUserContinuationEnabled:    updatedSettings.OpenAISameUserContinuationEnabled,
 		OpenAI400OmitEncryptedHistoryEnabled: updatedSettings.OpenAI400OmitEncryptedHistoryEnabled,
+		OpenAISSERecoverySettings:            updatedSettings.OpenAISSERecovery,
 
 		AvailableChannelsEnabled:         updatedSettings.AvailableChannelsEnabled,
 		PelicanShowcaseEnabled:           updatedSettings.PelicanShowcaseEnabled,

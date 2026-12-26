@@ -106,6 +106,12 @@ func (s *SettingService) UpdateSettingsWithAuthSourceDefaultsOmitting(ctx contex
 // it omitted, so in that case the caches are rebuilt from storage rather than
 // from the request struct.
 func (s *SettingService) refreshCachedSettingsAfterWrite(ctx context.Context, settings *SystemSettings, omitted OmittedSettingKeys) {
+	for _, key := range OpenAISSERecoverySettingKeys() {
+		if _, skipped := omitted[key]; !skipped {
+			s.openAISSERecoveryCache.Store(&cachedOpenAISSERecoverySettings{})
+			break
+		}
+	}
 	if _, skipped := omitted[SettingKeyPerRequestZeroUsagePolicy]; !skipped && settings.PerRequestZeroUsagePolicy != nil {
 		// A fresh marker also invalidates a read that started before this write.
 		s.perRequestZeroUsageCache.Store(&cachedPerRequestZeroUsagePolicy{})
@@ -553,6 +559,12 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 	updates[SettingKeyOpenAI409OmitEncryptedHistoryEnabled] = strconv.FormatBool(settings.OpenAI409OmitEncryptedHistoryEnabled)
 	updates[SettingKeyOpenAISameUserContinuationEnabled] = strconv.FormatBool(settings.OpenAISameUserContinuationEnabled)
 	updates[SettingKeyOpenAI400OmitEncryptedHistoryEnabled] = strconv.FormatBool(settings.OpenAI400OmitEncryptedHistoryEnabled)
+	if settings.OpenAISSERecovery != (OpenAISSERecoverySettings{}) {
+		if hours := settings.OpenAISSERecovery.TTLHours; hours < 1 || hours > MaxOpenAISSERecoveryTTLHours {
+			return nil, infraerrors.BadRequest("INVALID_OPENAI_SSE_RECOVERY_TTL", "openai_sse_recovery_ttl_hours must be between 1 and 168")
+		}
+		settings.OpenAISSERecovery.writeTo(updates)
+	}
 
 	// Available channels feature switch
 	updates[SettingKeyAvailableChannelsEnabled] = strconv.FormatBool(settings.AvailableChannelsEnabled)

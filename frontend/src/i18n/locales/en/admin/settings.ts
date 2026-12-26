@@ -701,6 +701,21 @@ export default {
         saveFailed: 'Failed to save OpenCode Go usage refresh settings'
       },
       gatewayForwarding: {
+        sseRecovery: {
+          title: 'Automatic encrypted history recovery (SSE)',
+          hint: 'For encryption errors in native OpenAI Responses streams. Retry once on the same account before output. Never replay after output or when execution is uncertain. Saving affects new requests and leaves the HTTP 400 and 409 settings unchanged.',
+          precise: 'Targeted retry before output',
+          preciseHint: 'Remove only the uniquely identified rejected reasoning ciphertext. Keep summaries, messages and tool results.',
+          lossy: 'Allow lossy recovery',
+          lossyHint: 'Off by default. Omit older ciphertext only when enough readable history remains to continue. Some context may be lost. Keep the current task and completed tool call pairs.',
+          nextTurn: 'Recover on the next turn',
+          nextTurnHint: 'Record confirmed rejections after a failed turn. Filter the same rejected ciphertext when the client retries or continues the conversation.',
+          crossThread: 'Share exact matches across threads',
+          crossThreadHint: 'Help the main thread and subagents avoid repeated errors for the same user, group, API key and upstream route. Requires next-turn recovery.',
+          ttl: 'Rejection record lifetime (hours)',
+          ttlHint: '1–168 hours, default 24.',
+          ttlInvalid: 'Enter a whole number from 1 to 168 for the rejection record lifetime in hours.'
+        },
         omitEncryptedHistory409: 'Omit encrypted content on 409',
         omitEncryptedHistory409Hint: 'Off by default. HTTP Responses and WebSocket turns proven unsent can automatically continue on an eligible account from the available readable task and completed tool results, starting a new upstream conversation when needed. Old opaque history may be lost; no confirmation or new client session is required. When enabled, successfully delivered tasks may retain readable context in the internal shared store for up to 30 minutes, limited to eight records and 512 KiB per user/API key, solely for the same task. Context bodies are not logged. Requests with no readable clues, uncertain delivery or store failures remain protected. Already-sent generations and completed tools are not automatically replayed; upstream acceptance is not guaranteed.',
         sameUserContinuation: 'Continue across API keys and groups for the same user',

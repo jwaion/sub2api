@@ -146,6 +146,7 @@ func TestOpenAIHeaderWaitFlushFailureDrainsUsageWithoutCompletion(t *testing.T) 
 			waitHeaderWaitBeat(t, signal)
 			stop()
 			require.True(t, OpenAIHeaderWaitDisconnected(c))
+			require.True(t, openAIStreamClientOutputStarted(c, false), "failed delivery must not reopen the pre-output retry window")
 			svc := &OpenAIGatewayService{cfg: &config.Config{}, toolCorrector: NewCodexToolCorrector()}
 			resp := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader("data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":3,\"output_tokens\":2}}}\n\n"))}
 			account := &Account{ID: 42, Platform: PlatformOpenAI, Type: AccountTypeAPIKey}
@@ -167,6 +168,42 @@ func TestOpenAIHeaderWaitFlushFailureDrainsUsageWithoutCompletion(t *testing.T) 
 		})
 	}
 }
+
+func TestOpenAIHeartbeatUnknownWriterStateBlocksReplay(t *testing.T) {
+	c, _, _, _ := newHeaderWaitTest(t, nil)
+	c.Writer.WriteHeaderNow()
+	require.True(t, openAIStreamClientOutputStarted(c, false))
+	// An inconsistent wrapper counter cannot establish that only heartbeats
+	// were sent, even if it reports more heartbeat bytes than total bytes.
+	recordOpenAIStreamKeepaliveBytes(c, len(":\n\n"))
+	require.True(t, openAIStreamClientOutputStarted(c, false))
+}
+
+func TestOpenAIQueueHeaderAndReaderHeartbeatsCountOnce(t *testing.T) {
+	c, _, w, _ := newHeaderWaitTest(t, nil)
+	c.Header("Content-Type", "text/event-stream")
+	n, err := c.Writer.WriteString(":\n\n")
+	require.NoError(t, err)
+	require.NoError(t, FlushGatewayResponse(c.Writer))
+	RecordOpenAIQueueHeartbeat(c, n)
+	require.False(t, openAIStreamClientOutputStarted(c, false))
+
+	stop := startOpenAIHeaderWaitKeepaliveInterval(c, w, time.Hour)
+	t.Cleanup(stop)
+	require.True(t, keepaliveInstance(t, c).beat())
+	stop()
+	require.False(t, openAIStreamClientOutputStarted(c, false))
+	n, err = c.Writer.WriteString(":\n\n")
+	require.NoError(t, err)
+	recordOpenAIStreamKeepaliveBytes(c, n)
+	require.False(t, openAIStreamClientOutputStarted(c, false))
+
+	n, err = c.Writer.WriteString("data: semantic\n\n")
+	require.NoError(t, err)
+	require.True(t, openAIStreamClientOutputStarted(c, false))
+	require.Equal(t, n, OpenAICompactKeepaliveAdjustedWrittenSize(c))
+}
+
 func TestOpenAIHeaderWaitDisabledAndCompactAreUntouched(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		c, rec := newCompactBridgeTestContext(t, true)
@@ -189,7 +226,7 @@ func TestOpenAIHeaderWaitAdoptsEarlierQueueHeartbeat(t *testing.T) {
 	c.Writer.Header().Set("Content-Type", "text/event-stream")
 	_, err := c.Writer.WriteString(":\n\n")
 	require.NoError(t, err)
-	recordOpenAIStreamKeepaliveBytes(c, 3)
+	RecordOpenAIQueueHeartbeat(c, 3)
 	c.JSON(400, gin.H{"error": gin.H{"code": "bad_input", "message": "bad request"}})
 	require.Equal(t, 200, rec.Code)
 	require.Contains(t, rec.Body.String(), "event: response.failed")

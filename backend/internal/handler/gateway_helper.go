@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"net/http"
 	"strings"
@@ -659,8 +660,18 @@ func (h *ConcurrencyHelper) waitForSlotWithPingTimeout(c *gin.Context, slotType 
 			if err != nil {
 				return nil, err
 			}
+			if h.pingFormat == SSEPingFormatComment {
+				if written != len(h.pingFormat) {
+					return nil, io.ErrShortWrite
+				}
+				if err := service.FlushGatewayResponse(c.Writer); err != nil {
+					return nil, err
+				}
+				service.RecordOpenAIQueueHeartbeat(c, written)
+			} else {
+				flusher.Flush()
+			}
 			recordGatewayStreamHeartbeat(c, written)
-			flusher.Flush()
 
 		case <-timer.C:
 			// Try to acquire slot

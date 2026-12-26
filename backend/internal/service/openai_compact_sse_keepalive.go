@@ -40,6 +40,14 @@ func (a *openAICompactSSEKeepaliveAccounting) load() int {
 	return int(a.bytes.Load())
 }
 
+// RecordOpenAIQueueHeartbeat includes only successfully flushed OpenAI slot
+// comments in the same request-wide counter as header-wait and compact pings.
+func RecordOpenAIQueueHeartbeat(c *gin.Context, written int) {
+	if c != nil && written > 0 {
+		openAICompactSSEKeepaliveAccountingFor(c).add(written)
+	}
+}
+
 // openAICompactSSEKeepalive 在 compact 上游 unary 等待期间向下游写 SSE 注释行
 // 心跳。上游 /responses/compact 在模型处理期间不发送任何字节（大上下文可长达
 // 数分钟），下游若经过反向代理（Nginx/Cloudflare Tunnel 等），零字节静默会触发
@@ -149,16 +157,17 @@ func (k *openAICompactSSEKeepalive) beat() bool {
 		k.writer.WriteHeader(http.StatusOK)
 		k.started = true
 	}
-	n, err := k.writer.Write([]byte(": keepalive\n\n"))
-	k.accounting.add(n)
-	if err != nil {
-		k.stopped = true
+	const heartbeat = ": keepalive\n\n"
+	n, err := k.writer.Write([]byte(heartbeat))
+	if err != nil || n != len(heartbeat) {
+		k.markStoppedLocked()
 		return false
 	}
 	if err := FlushGatewayResponse(k.writer); err != nil {
 		k.markStoppedLocked()
 		return false
 	}
+	k.accounting.add(n)
 	return true
 }
 
@@ -230,17 +239,19 @@ func OpenAICompactKeepaliveAdjustedWrittenSize(c *gin.Context) int {
 			k.mu.Unlock()
 		}
 	}
-	if size < 0 {
-		return size
-	}
 	keepaliveBytes := compactKeepaliveBytes + streamKeepaliveBytes
 	if keepaliveBytes <= 0 {
 		return size
 	}
-	if real := size - keepaliveBytes; real > 0 {
-		return real
+	if size < keepaliveBytes {
+		// Unknown writer state or inconsistent accounting cannot prove a
+		// pre-output stream. Keep Gin's committed sentinel in that case.
+		return max(size, 0)
 	}
-	return -1
+	if size == keepaliveBytes {
+		return -1
+	}
+	return size - keepaliveBytes
 }
 
 // openAICompactSSEKeepaliveAccountingFor 返回本请求共享的心跳字节计数，
@@ -320,6 +331,14 @@ func (w *openAICompactKeepaliveWriter) Flush() {
 		return
 	}
 	w.ResponseWriter.Flush()
+}
+
+func (w *openAICompactKeepaliveWriter) FlushError() error {
+	w.suspend()
+	if w.ResponseWriter == nil {
+		return errors.New("response writer released")
+	}
+	return FlushGatewayResponse(w.ResponseWriter)
 }
 
 func (w *openAICompactKeepaliveWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {

@@ -39,6 +39,24 @@ func diffSettings(before *service.SystemSettings, after *service.SystemSettings,
 	if !reflect.DeepEqual(before.SmartOpsHiddenMenuItems, after.SmartOpsHiddenMenuItems) {
 		changed = append(changed, "smart_ops_hidden_menu_items")
 	}
+	if before.OpenAISSERecovery.Enabled != after.OpenAISSERecovery.Enabled {
+		changed = append(changed, service.SettingKeyOpenAISSERecoveryEnabled)
+	}
+	if before.OpenAISSERecovery.PreciseEnabled != after.OpenAISSERecovery.PreciseEnabled {
+		changed = append(changed, service.SettingKeyOpenAISSERecoveryPreciseEnabled)
+	}
+	if before.OpenAISSERecovery.LossyEnabled != after.OpenAISSERecovery.LossyEnabled {
+		changed = append(changed, service.SettingKeyOpenAISSERecoveryLossyEnabled)
+	}
+	if before.OpenAISSERecovery.NextTurnEnabled != after.OpenAISSERecovery.NextTurnEnabled {
+		changed = append(changed, service.SettingKeyOpenAISSERecoveryNextTurnEnabled)
+	}
+	if before.OpenAISSERecovery.CrossThreadEnabled != after.OpenAISSERecovery.CrossThreadEnabled {
+		changed = append(changed, service.SettingKeyOpenAISSERecoveryCrossThreadEnabled)
+	}
+	if before.OpenAISSERecovery.TTLHours != after.OpenAISSERecovery.TTLHours {
+		changed = append(changed, service.SettingKeyOpenAISSERecoveryTTLHours)
+	}
 	if before.RequestCaptureEnabled != after.RequestCaptureEnabled {
 		changed = append(changed, "request_capture_enabled")
 	}

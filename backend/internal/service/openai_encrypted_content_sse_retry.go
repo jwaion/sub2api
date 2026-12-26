@@ -7,10 +7,12 @@ import (
 )
 
 // Adapted from Wei-Shaw/sub2api#8095 (356063e376a6173f1b8424280247dc1df7a4ce32).
-// The fork additionally preserves #484's single-reasoning-only recovery policy.
+// A generic rejection can identify only a single eligible reasoning item.
 type openAIEncryptedContentRecoverySignal struct {
 	payload   []byte
 	eventType string
+	digest    string
+	lossy     bool
 }
 
 func (*openAIEncryptedContentRecoverySignal) Error() string {
@@ -22,7 +24,9 @@ type openAIEncryptedContentRecoveryContextKey struct{}
 // Inspect the attempt body only after an explicit rejection; successful requests
 // do not decode or hash their history for this recovery.
 type openAIEncryptedContentRecoveryPolicy struct {
-	body []byte
+	body         []byte
+	recovery     *openAISSERecovery
+	retryAllowed bool
 }
 
 func isOpenAIInvalidEncryptedContentError(code, message string) bool {
@@ -57,31 +61,4 @@ func isOpenAIInvalidEncryptedContentSSE(payload []byte, eventType string) bool {
 		gjson.GetBytes(payload, path+"code").String(),
 		gjson.GetBytes(payload, path+"message").String(),
 	)
-}
-
-func openAICanRecoverEncryptedReasoningSSE(body []byte) bool {
-	input := gjson.GetBytes(body, "input")
-	count := 0
-	unsafe := false
-	visit := func(item gjson.Result) {
-		kind := strings.TrimSpace(item.Get("type").String())
-		if kind == "compaction" || kind == "compaction_summary" {
-			unsafe = true
-			return
-		}
-		encrypted := item.Get("encrypted_content")
-		if encrypted.Type != gjson.String || encrypted.String() == "" {
-			return
-		}
-		count++
-		if kind != "reasoning" {
-			unsafe = true
-		}
-	}
-	if input.IsArray() {
-		input.ForEach(func(_, item gjson.Result) bool { visit(item); return !unsafe && count <= 1 })
-	} else if input.IsObject() {
-		visit(input)
-	}
-	return !unsafe && count == 1
 }

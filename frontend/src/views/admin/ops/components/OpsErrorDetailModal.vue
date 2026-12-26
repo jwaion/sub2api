@@ -142,6 +142,40 @@
         <div class="mt-3 break-words text-sm font-medium text-amber-900 dark:text-amber-100">{{ rootCauseMessage }}</div>
       </div>
 
+      <section
+        v-if="recoveryEvents.length"
+        class="rounded-xl bg-gray-50 p-6 dark:bg-dark-900"
+        data-testid="error-detail-sse-recovery"
+      >
+        <h3 class="text-sm font-black uppercase tracking-wider text-gray-900 dark:text-white">
+          {{ t('admin.ops.errorDetail.sseRecovery.title') }}
+        </h3>
+        <div class="mt-3 divide-y divide-gray-200 dark:divide-dark-700">
+          <div v-for="{ index, accountId, recovery } in recoveryEvents" :key="index" class="py-3 first:pt-0 last:pb-0">
+            <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
+              <strong class="text-gray-900 dark:text-white">
+                {{ recoveryLabel('decision', recovery.decision) }}
+              </strong>
+              <span v-if="recovery.reason" class="text-gray-600 dark:text-gray-300">
+                {{ recoveryLabel('reason', recovery.reason) }}
+              </span>
+              <span v-if="accountId" class="text-xs text-gray-500 dark:text-gray-400">
+                {{ t('admin.ops.errorDetail.account') }} #{{ accountId }}
+              </span>
+              <code v-if="recovery.event === 'error' || recovery.event === 'response.failed'" class="text-xs text-gray-500 dark:text-gray-400">
+                {{ recovery.event }}
+              </code>
+            </div>
+            <dl class="mt-3 grid grid-cols-1 gap-x-6 gap-y-2 text-xs sm:grid-cols-2 lg:grid-cols-3">
+              <div v-for="key in recoveryFacts" :key="key" class="flex justify-between gap-2">
+                <dt class="text-gray-500 dark:text-gray-400">{{ t(`admin.ops.errorDetail.sseRecovery.${key}`) }}</dt>
+                <dd class="font-medium text-gray-900 dark:text-white">{{ recoveryValue(recovery[key]) }}</dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+      </section>
+
       <!-- 身份上报请求头：账号请求头覆写变量实际发给上游的值 -->
       <div
         v-if="reportedHeaderGroups.length"
@@ -291,7 +325,7 @@ import { useAppStore } from '@/stores'
 import { opsAPI, type OpsErrorDetail } from '@/api/admin/ops'
 import { formatDateTime } from '@/utils/format'
 import { useClipboard } from '@/composables/useClipboard'
-import { extractReportedHeaderGroups, resolveUpstreamPayload } from '../utils/errorDetailResponse'
+import { extractReportedHeaderGroups, parseUpstreamEvents, resolveUpstreamPayload } from '../utils/errorDetailResponse'
 
 interface Props {
   show: boolean
@@ -310,7 +344,7 @@ const observerMode = inject(observerUsageContext, false)
 const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const appStore = useAppStore()
 
 const loading = ref(false)
@@ -350,7 +384,27 @@ const diagnosticPayloadSections = computed(() => {
 
 const { copyToClipboard } = useClipboard()
 
-const reportedHeaderGroups = computed(() => extractReportedHeaderGroups(detail.value?.upstream_errors))
+const upstreamEvents = computed(() => parseUpstreamEvents(detail.value?.upstream_errors))
+const reportedHeaderGroups = computed(() => extractReportedHeaderGroups(upstreamEvents.value))
+const recoveryFacts = [
+  'heartbeat_only', 'output_started', 'execution_risk', 'has_usage', 'retry_scheduled', 'next_turn_recorded', 'filtered_items'
+] as const
+const recoveryEvents = computed(() => upstreamEvents.value.flatMap((event, index) => {
+  const recovery = event.sse_recovery
+  if (!recovery || typeof recovery.decision !== 'string' || !recovery.decision) return []
+  const accountId = typeof event.account_id === 'number' && event.account_id > 0 ? event.account_id : null
+  return [{ index, accountId, recovery }]
+}))
+
+function recoveryLabel(group: 'decision' | 'reason', value: string) {
+  const key = `admin.ops.errorDetail.sseRecovery.${group}.${value}`
+  return /^[a-z_]+$/.test(value) && te(key) ? t(key) : t('admin.ops.errorDetail.sseRecovery.reason.unknown')
+}
+
+function recoveryValue(value: boolean | number) {
+  if (typeof value === 'boolean') return t(value ? 'common.yes' : 'common.no')
+  return Number.isSafeInteger(value) && value >= 0 ? String(value) : '—'
+}
 
 function copyReportedHeader(name: string, value: string) {
   void copyToClipboard(`${name}: ${value}`, t('admin.ops.errorDetail.reportedHeaders.copied'))

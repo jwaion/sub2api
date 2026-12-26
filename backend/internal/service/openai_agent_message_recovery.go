@@ -215,6 +215,15 @@ func (s *OpenAIGatewayService) WithOpenAIAgentMessageRecovery(ctx context.Contex
 		copy := binding
 		request.owner = &copy
 	}
+	// Before the producer is known, keep an existing sticky account for
+	// native streamed agent history just as we do for encrypted reasoning.
+	// This flag only suppresses quality-based escapes, never capacity,
+	// permission, owner or delivery checks.
+	if len(request.items) > 0 && request.owner == nil && !request.conflict && request.lookupErr == nil &&
+		!request.disallowLearning && !request.disableOwnerBinding && GetOpenAIClientTransport(c) == OpenAIClientTransportHTTP &&
+		gjson.GetBytes(body, "stream").Bool() && s.settingService.GetOpenAISSERecoverySettings(ctx).Enabled {
+		ctx = context.WithValue(ctx, openAIEncryptedReasoningAffinityKey{}, true)
+	}
 	return context.WithValue(ctx, openAIAgentRecoveryContextKey{}, request)
 }
 
