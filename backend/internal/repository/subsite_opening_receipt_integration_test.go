@@ -76,7 +76,7 @@ func TestOpeningReceiptDebit(t *testing.T) {
 			var due int
 			require.NoError(t, bill.db.QueryRowContext(ctx, "SELECT count(*) FROM usage_billing_events WHERE request_id=$1 AND api_key_id=$2 AND state='pending' AND next_attempt_at<=NOW()", key.RequestID, key.APIKeyID).Scan(&due))
 			require.Equal(t, 1, due)
-			in := service.SubsiteOpeningInput{SiteName: "Example", AdminPassword: uuid.NewString(), DomainMode: "none"}
+			in := service.SubsiteOpeningInput{SiteName: "Example", DomainMode: "none"}
 			_, openErr := sites.OpenSite(ctx, cmd.UserID, in)
 			restart := &usageBillingRepository{db: bill.db}
 			for range 2 {

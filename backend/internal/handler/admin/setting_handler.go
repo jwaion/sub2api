@@ -442,6 +442,7 @@ func (h *SettingHandler) GetSettings(c *gin.Context) {
 		SubscriptionEnabled:              settings.SubscriptionEnabled,
 		APIKeyMultiGroupEnabled:          settings.APIKeyMultiGroupEnabled,
 		APIKeyGroupQualityRoutingEnabled: settings.APIKeyGroupQualityRoutingEnabled,
+		APIKeyGroupFailoverEnabled:       settings.APIKeyGroupFailoverEnabled,
 		PublicTransitEnabled:             settings.PublicTransitEnabled,
 		PublicTransitPageEnabled:         settings.PublicTransitPageEnabled,
 

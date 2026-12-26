@@ -67,7 +67,7 @@ func TestSubsiteClaudeDrainFunding(t *testing.T) {
 			var marker bool
 			require.NoError(t, bill.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM personal_transfer_leases WHERE user_id=$1 AND claude_drain_pending)", cmd.UserID).Scan(&marker))
 			t.Logf("member=%t teams=%t personal_lease=%t marker=%t", member, enabled, lease.Personal(), marker)
-			in := service.SubsiteOpeningInput{SiteName: "Example", AdminPassword: uuid.NewString(), DomainMode: "none"}
+			in := service.SubsiteOpeningInput{SiteName: "Example", DomainMode: "none"}
 			result, openErr := sites.OpenSite(ctx, cmd.UserID, in)
 			ledger := func() (float64, int) {
 				var balance float64

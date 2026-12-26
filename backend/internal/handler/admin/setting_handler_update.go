@@ -406,6 +406,7 @@ type UpdateSettingsRequest struct {
 	SubscriptionEnabled              *bool `json:"subscription_enabled"`
 	APIKeyMultiGroupEnabled          *bool `json:"api_key_multi_group_enabled"`
 	APIKeyGroupQualityRoutingEnabled *bool `json:"api_key_group_quality_routing_enabled"`
+	APIKeyGroupFailoverEnabled       *bool `json:"api_key_group_failover_enabled"`
 
 	// Model Plaza feature switches + description
 	ModelPlazaEnabled            *bool                               `json:"model_plaza_enabled"`
@@ -2598,6 +2599,12 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			}
 			return previousSettings.PelicanShowcase
 		}(),
+		APIKeyGroupFailoverEnabled: func() bool {
+			if req.APIKeyGroupFailoverEnabled != nil {
+				return *req.APIKeyGroupFailoverEnabled
+			}
+			return previousSettings.APIKeyGroupFailoverEnabled
+		}(),
 		APIKeyGroupQualityRoutingEnabled: func() bool {
 			if req.APIKeyGroupQualityRoutingEnabled != nil {
 				return *req.APIKeyGroupQualityRoutingEnabled
@@ -3170,6 +3177,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		SubscriptionEnabled:              updatedSettings.SubscriptionEnabled,
 		APIKeyMultiGroupEnabled:          updatedSettings.APIKeyMultiGroupEnabled,
 		APIKeyGroupQualityRoutingEnabled: updatedSettings.APIKeyGroupQualityRoutingEnabled,
+		APIKeyGroupFailoverEnabled:       updatedSettings.APIKeyGroupFailoverEnabled,
 		PublicTransitEnabled:             updatedSettings.PublicTransitEnabled,
 		PublicTransitPageEnabled:         updatedSettings.PublicTransitPageEnabled,
 

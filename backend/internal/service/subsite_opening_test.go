@@ -18,7 +18,6 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/stretchr/testify/require"
-	"golang.org/x/crypto/bcrypt"
 )
 
 func TestValidateSubsitePlatformPrefix(t *testing.T) {
@@ -235,7 +234,7 @@ func TestSubsiteOpeningWithHostedThirdPartySuffix(t *testing.T) {
 	require.Equal(t, []string{"onefly.si"}, suffixes)
 
 	settings := NewSettingService(&stubTeamSettingRepo{values: map[string]string{
-		"subsites_enabled":                       "true",
+		"subsites_enabled":                      "true",
 		SettingKeySubsitePlatformDomainSuffixes: `["onefly.si"]`,
 	}}, nil)
 	repo := &openingFakeRepo{taken: map[string]bool{}, site: &Subsite{ID: 7, Status: "active"}}
@@ -254,7 +253,6 @@ func TestSubsiteOpeningWithHostedThirdPartySuffix(t *testing.T) {
 		DomainMode:     "platform",
 		PlatformPrefix: "xxxxx",
 		PlatformSuffix: "onefly.si",
-		AdminPassword:  "subsite-admin-pass",
 	})
 	require.NoError(t, err)
 	require.NotNil(t, repo.created)
@@ -286,7 +284,6 @@ func TestSubsiteOpeningWithHostedThirdPartySuffix(t *testing.T) {
 		DomainMode:     "platform",
 		PlatformPrefix: "xxxxx",
 		PlatformSuffix: "onefly.si",
-		AdminPassword:  "subsite-admin-pass",
 	})
 	require.ErrorIs(t, err, ErrSubsiteDomainTaken)
 }
@@ -353,39 +350,6 @@ func TestParseSubsiteOpeningFee(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestValidateSubsiteAdminPassword(t *testing.T) {
-	mainHashBytes, err := bcrypt.GenerateFromPassword([]byte("main-account-password"), bcrypt.MinCost)
-	require.NoError(t, err)
-	mainHash := string(mainHashBytes)
-
-	cases := []struct {
-		name     string
-		password string
-		hash     string
-		wantErr  error
-	}{
-		{"min length ok", "123456789012", "", nil},
-		{"max length ok", strings.Repeat("a", 72), "", nil},
-		{"too short", "12345678901", "", ErrSubsiteAdminPasswordLength},
-		{"too long", strings.Repeat("a", 73), "", ErrSubsiteAdminPasswordLength},
-		{"utf8 counted in bytes", strings.Repeat("é", 6), "", nil},                             // 12 bytes
-		{"utf8 under byte minimum", strings.Repeat("é", 5), "", ErrSubsiteAdminPasswordLength}, // 10 bytes
-		{"same as main rejected", "main-account-password", mainHash, ErrSubsiteAdminPasswordSame},
-		{"different from main ok", "another-password-1", mainHash, nil},
-		{"no main hash skips comparison", "main-account-password", "", nil},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			err := ValidateSubsiteAdminPassword(tc.password, tc.hash)
-			if tc.wantErr != nil {
-				require.ErrorIs(t, err, tc.wantErr)
-			} else {
-				require.NoError(t, err)
-			}
 		})
 	}
 }
@@ -497,7 +461,7 @@ func TestSubsiteOpeningCaptchaProvider(t *testing.T) {
 	cfg.Turnstile.Required = true
 	auth := ProvideAuthService(nil, nil, nil, nil, cfg, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, sites)
 	require.Same(t, auth, sites.captcha)
-	in := SubsiteOpeningInput{SiteName: "Example", AdminPassword: "subsite-admin-pass", DomainMode: "none"}
+	in := SubsiteOpeningInput{SiteName: "Example", DomainMode: "none"}
 	_, err := sites.OpenSite(t.Context(), 42, in)
 	require.ErrorIs(t, err, ErrTurnstileNotConfigured)
 	require.Nil(t, repo.created, "captcha failure must precede opening and charging")

@@ -1,5 +1,6 @@
 import type { SearchNavItem } from '@/utils/featureSearch'
 import type { ModelPlazaMode } from '@/types'
+import type { SettingsField } from 'virtual:settings-fields'
 
 export const SETTINGS_TABS = ['general', 'appearance', 'agreement', 'features', 'security', 'users', 'gateway', 'payment', 'email', 'backup'] as const
 export type SettingsTab = typeof SETTINGS_TABS[number]
@@ -42,7 +43,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { tab: 'users', id: 'defaults', titleKey: 'admin.settings.defaults.title' },
   { tab: 'users', id: 'auth-source-defaults', titleKey: 'admin.settings.authSourceDefaults.title' },
   { tab: 'gateway', id: 'balance-merge-settlement', titleKey: 'admin.settings.balanceMergeSettlement.title', keywordKeys: ['admin.settings.balanceMergeSettlement.userIds'] },
-  { tab: 'gateway', id: 'per-request-zero-usage', titleKey: 'admin.settings.zeroUsage.title', keywordKeys: ['zero_text', 'verified_only', 'always_free', 'sites', 'description'].map(key => `admin.settings.zeroUsage.${key}`) },
+  { tab: 'gateway', id: 'per-request-zero-usage', titleKey: 'admin.settings.zeroUsage.title', keywordKeys: ['review_failed', 'review_failedHint', 'zero_text', 'zero_textHint', 'verified_only', 'verified_onlyHint', 'always_free', 'always_freeHint', 'sites', 'description'].map(key => `admin.settings.zeroUsage.${key}`) },
   { tab: 'gateway', id: 'claude-code', titleKey: 'admin.settings.claudeCode.title' },
   { tab: 'gateway', id: 'gateway-forwarding-codex-hardening-title', titleKey: 'admin.settings.gatewayForwarding.codexHardeningTitle' },
   { tab: 'gateway', id: 'upstream-billing-probe', titleKey: 'admin.settings.upstreamBillingProbe.title' },
@@ -74,8 +75,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { tab: 'email', id: 'test-email', titleKey: 'admin.settings.testEmail.title' }
 ]
 
-export function settingsSearchItems(t: (key: string) => string, locale: string, plazaMode?: ModelPlazaMode): SearchNavItem[] {
-  return SETTINGS_TABS.map(tab => ({
+export function settingsSearchItems(t: (key: string) => string, locale: string, plazaMode?: ModelPlazaMode, fields: SettingsField[] = []): SearchNavItem[] {
+  const tabs: SearchNavItem[] = SETTINGS_TABS.map(tab => ({
     path: `/admin/settings?tab=${tab}`,
     label: t(`admin.settings.tabs.${tab}`),
     children: SETTINGS_SECTIONS.filter(section => section.tab === tab).map(section => ({
@@ -89,15 +90,42 @@ export function settingsSearchItems(t: (key: string) => string, locale: string, 
       ].filter(Boolean).join(' ')
     }))
   }))
+  const translate = (text: SettingsField['label']) => typeof text === 'string' ? t(text) : text[locale.startsWith('zh') ? 0 : 1]
+  const panels = new Map<string, SearchNavItem>()
+  for (const field of fields) {
+    if (field.id === 'features.modelPlaza.performance' && plazaMode !== 'v2') continue
+    if (field.id === 'features.modelPlaza.officialCurrency' && plazaMode === 'v2') continue
+    const tab = tabs.find(item => item.path === `/admin/settings?tab=${field.tab}`)
+    if (!tab) continue
+    const section = tab.children?.find(item => item.path.endsWith(`#settings-section-${field.section}`))
+    const description = field.hint ? translate(field.hint) : ''
+    if (!field.id) {
+      if (section) section.keywords += ' ' + description
+      continue
+    }
+    const panel = field.section && panels.get(field.section)
+    const parent = section || panel || tab
+    const anchor = section ? '#settings-section-' : panel ? '#settings-field-' : ''
+    const item = {
+      path: `${tab.path}&field=${field.id}` + (anchor ? anchor + field.section : ''),
+      label: translate(field.label),
+      fieldHint: description,
+      keywords: field.id === 'features.affiliate.rebateRate' ? t('admin.settings.defaults.affiliateRebateRate') : ''
+    }
+    parent.children ??= []
+    parent.children.push(item)
+    panels.set(field.id, item)
+  }
+  return tabs
 }
 
 // Only augment a settings entry that the existing navigation permits.
-export function withSettingsSearch(items: SearchNavItem[], t: (key: string) => string, locale: string, plazaMode?: ModelPlazaMode): SearchNavItem[] {
+export function withSettingsSearch(items: SearchNavItem[], t: (key: string) => string, locale: string, plazaMode?: ModelPlazaMode, fields?: SettingsField[]): SearchNavItem[] {
   return items.map(item => ({
     ...item,
     children: item.path === '/admin/settings' && !item.expandOnly
-      ? [...(item.children ?? []), ...settingsSearchItems(t, locale, plazaMode)]
-      : item.children ? withSettingsSearch(item.children, t, locale, plazaMode) : undefined
+      ? [...(item.children ?? []), ...settingsSearchItems(t, locale, plazaMode, fields)]
+      : item.children ? withSettingsSearch(item.children, t, locale, plazaMode, fields) : undefined
   }))
 }
 

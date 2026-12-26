@@ -7,7 +7,6 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/service"
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
 
@@ -35,7 +34,7 @@ func TestOpeningCachedAdmission(t *testing.T) {
 			sites := service.NewSubsiteService(repo, service.NewSettingService(settings, nil))
 			require.NoError(t, cache.SetUserBalance(ctx, cmd.UserID, 100))
 			require.NoError(t, cache.SetUserBalance(ctx, cmd.UserID+1, 37))
-			in := service.SubsiteOpeningInput{SiteName: "Trial", AdminPassword: uuid.NewString(), DomainMode: "none"}
+			in := service.SubsiteOpeningInput{SiteName: "Trial", DomainMode: "none"}
 			opened, err := sites.OpenSite(ctx, cmd.UserID, in)
 			want, changed := 0., true
 			if mode == "rejected" {

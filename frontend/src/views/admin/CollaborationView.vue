@@ -7,21 +7,137 @@
         </template>
       </SmartOpsPageHeader>
       <p v-if="error" role="alert" class="rounded-xl bg-red-50 p-4 text-red-700">{{error}}</p>
- <form class="card flex flex-wrap items-center gap-6 p-6" @submit.prevent="saveSettings"><label class="flex gap-2"><input v-model="settings.teams_enabled" type="checkbox"/>{{t('companySites.teamsEnabled')}}</label><label class="flex gap-2"><input v-model="settings.subsites_enabled" type="checkbox"/>{{t('companySites.subsitesEnabled')}}</label><button class="btn btn-primary" :disabled="busy">{{t('companySites.saveSettings')}}</button></form>
- <form class="card space-y-4 p-6" @submit.prevent="saveSettings"><div class="flex items-center gap-2"><h2 class="text-lg font-semibold">{{t('companySites.title')}}</h2><NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.substationCenter" :user-id="auth.user?.id" /></div><label class="block max-w-xs">{{t('companySites.openingFee')}}<input v-model.number="settings.subsite_opening_fee" type="number" min="0" max="100000" step="0.01" class="input mt-2 w-full"/></label><p class="text-sm text-gray-500">{{t('companySites.openingFeeHint')}}</p><label class="block">{{t('companySites.platformSuffixes')}}<textarea v-model="suffixText" rows="3" class="input mt-2 w-full" placeholder="zhake.win"></textarea></label><p class="text-sm text-gray-500">{{t('companySites.platformSuffixesHint')}}</p><label class="block">{{t('companySites.platformReservedPrefixes')}}<textarea v-model="reservedText" rows="4" class="input mt-2 w-full" placeholder="admin"></textarea></label><p class="text-sm text-gray-500">{{t('companySites.platformReservedPrefixesHint')}}</p><label class="block max-w-xs">{{t('companySites.platformPrefixMinLength')}}<input v-model.number="settings.subsite_platform_prefix_min_length" type="number" min="1" max="63" step="1" class="input mt-2 w-full"/></label><p class="text-sm text-gray-500">{{t('companySites.platformPrefixMinLengthHint')}}</p><button class="btn btn-primary" :disabled="busy">{{t('companySites.saveSettings')}}</button></form>
+ <form class="card flex flex-wrap items-center gap-6 p-6" @submit.prevent="saveTeams"><label class="flex gap-2"><input v-model="settings.teams_enabled" type="checkbox"/>{{t('companySites.teamsEnabled')}}</label><button class="btn btn-primary" :disabled="busy">{{t('companySites.saveSettings')}}</button></form>
+ <form class="card space-y-4 p-6" @submit.prevent="saveSettings"><label class="flex gap-2"><input v-model="settings.subsites_enabled" type="checkbox"/>{{t('companySites.subsitesEnabled')}}</label><div class="flex items-center gap-2"><h2 class="text-lg font-semibold">{{t('companySites.title')}}</h2><NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.substationCenter" :user-id="auth.user?.id" /></div><label class="block max-w-xs">{{t('companySites.openingFee')}}<input v-model.number="settings.subsite_opening_fee" type="number" min="0" max="100000" step="0.01" class="input mt-2 w-full"/></label><p class="text-sm text-gray-500">{{t('companySites.openingFeeHint')}}</p><label class="block">{{t('companySites.platformSuffixes')}}<textarea v-model="suffixText" rows="3" class="input mt-2 w-full" placeholder="zhake.win"></textarea></label><p class="text-sm text-gray-500">{{t('companySites.platformSuffixesHint')}}</p><label class="block">{{t('companySites.platformReservedPrefixes')}}<textarea v-model="reservedText" rows="4" class="input mt-2 w-full" placeholder="admin"></textarea></label><p class="text-sm text-gray-500">{{t('companySites.platformReservedPrefixesHint')}}</p><label class="block max-w-xs">{{t('companySites.platformPrefixMinLength')}}<input v-model.number="settings.subsite_platform_prefix_min_length" type="number" min="1" max="63" step="1" class="input mt-2 w-full"/></label><p class="text-sm text-gray-500">{{t('companySites.platformPrefixMinLengthHint')}}</p><button class="btn btn-primary" :disabled="busy">{{t('companySites.saveSettings')}}</button></form>
+      <form class="card space-y-4 p-6" @submit.prevent="saveDistribution">
+        <h2 class="text-lg font-semibold">{{ t('companySites.distribution') }}</h2>
+        <p class="text-sm text-muted">{{ t('companySites.distributionHelp') }}</p>
+        <div class="grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <label>{{ t('companySites.group') }}
+            <select v-model.number="policyGroup" class="input mt-2 w-full" :disabled="busy" @change="readPolicy">
+              <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }}</option>
+            </select>
+          </label>
+          <label class="flex items-center gap-2 py-2"><input v-model="policy.enabled" type="checkbox" :disabled="busy" />{{ t('companySites.distributionEnabled') }}</label>
+          <label>{{ t('companySites.floorOverride') }}
+            <input v-model.number="policy.minimum" type="number" min="0.000001" max="100" step="0.000001"
+              :placeholder="String(currentGroup?.rate_multiplier ?? '')" class="input mt-2 w-full" :disabled="busy" />
+          </label>
+          <button class="btn btn-primary" :disabled="busy || !currentGroup">{{ t('common.save') }}</button>
+        </div>
+      </form>
  <div class="card space-y-4 p-6"><h2 class="text-lg font-semibold">{{t('companySites.title')}}</h2><div v-for="s in sites" :key="s.id" class="flex flex-wrap items-center justify-between gap-3 border-b pb-4"><div><strong>{{s.site_name}}</strong><p class="text-sm text-gray-500">{{t('companySites.owner')}} #{{s.owner_user_id}} · {{t(`companySites.status.${s.status}`)}}<span v-if="s.opening_fee_status==='charged'"> · {{t('companySites.feeStatus.charged')}} {{s.opening_fee_amount}}</span><span v-else-if="s.opening_fee_status==='refunded'"> · {{t('companySites.feeStatus.refunded')}}</span></p></div><div class="flex gap-2"><button class="btn btn-secondary" :disabled="busy" @click="selectSite(s)">{{t('companySites.pricing')}}</button><button v-if="s.status!=='active'&&s.status!=='closed'" class="btn btn-primary" :disabled="busy" @click="status(s,'active')">{{t('companySites.approve')}}</button><button v-if="s.status==='active'" class="btn btn-secondary" :disabled="busy" @click="status(s,'suspended')">{{t('companySites.suspend')}}</button></div></div></div>
- <template v-if="selected"><form class="card grid gap-4 p-6 sm:grid-cols-4" @submit.prevent="saveRate"><h2 class="font-semibold sm:col-span-4">{{selected.site_name}} · {{t('companySites.pricing')}}</h2><label>{{t('companySites.group')}}<select v-model.number="rate.group_id" required class="input mt-2 w-full"><option v-for="g in groups" :key="g.id" :value="g.id">{{g.name}}</option></select></label><label>{{t('companySites.purchase')}}<input v-model.number="rate.purchase_multiplier" type="number" min="0" max="100" step="0.000001" required class="input mt-2 w-full"/></label><label>{{t('companySites.sale')}}<input v-model.number="rate.sell_multiplier" type="number" :min="rate.purchase_multiplier" max="100" step="0.000001" required class="input mt-2 w-full"/></label><button class="btn btn-primary self-end" :disabled="busy">{{t('common.save')}}</button><ul class="text-sm sm:col-span-4"><li v-for="g in prices" :key="g.group_id" class="flex justify-between border-t py-2"><span>{{g.group_name}}</span><span>{{g.purchase_multiplier}}× → {{g.sell_multiplier}}×</span></li></ul></form>
+ <template v-if="selected">
+      <form class="card space-y-4 p-6" @submit.prevent="saveRate">
+        <h2 class="font-semibold">{{ selected.site_name }} · {{ t('companySites.pricing') }}</h2>
+        <p class="text-sm text-muted">{{ t('companySites.grantHelp') }}</p>
+        <div class="flex flex-wrap items-end gap-4">
+          <label class="min-w-0 flex-1 basis-52">{{ t('companySites.group') }}
+            <select v-model.number="grantID" class="input mt-2 w-full" :disabled="busy || !available.length">
+              <option v-if="!available.length" :value="0" disabled>{{ t(groups.some(g => g.enabled) ? 'companySites.allGranted' : 'companySites.grantUnavailable') }}</option>
+              <option v-for="g in available" :key="g.id" :value="g.id">{{ g.name }} · {{ g.minimum ?? g.rate_multiplier }}×</option>
+            </select>
+          </label>
+          <button class="btn btn-primary" :disabled="busy || !available.some(g => g.id === grantID) || selected.status === 'closed'">
+            {{ t('companySites.grant') }}
+          </button>
+        </div>
+        <p v-if="!groups.some(g => g.enabled)" class="text-sm text-muted">{{ t('companySites.grantUnavailable') }}</p>
+        <ul class="text-sm">
+          <li v-for="g in prices" :key="g.group_id" class="flex flex-wrap justify-between gap-2 border-t py-2">
+            <span>{{ g.group_name }}</span>
+            <span>{{ t(g.enabled && groups.some(item => item.id === g.group_id && item.enabled) ? 'companySites.granted' : 'companySites.pendingGrant') }}</span>
+          </li>
+        </ul>
+      </form>
  <form class="card grid gap-4 p-6 sm:grid-cols-3" @submit.prevent="settle"><h2 class="font-semibold sm:col-span-3">{{t('companySites.settle')}}</h2><p class="text-sm text-gray-500 sm:col-span-3">{{t('companySites.settleHint')}}</p><label>{{t('companySites.operation')}}<input v-model="operation" minlength="8" maxlength="128" required class="input mt-2 w-full"/></label><label>{{t('companySites.settleStart')}}<input v-model="start" type="datetime-local" required class="input mt-2 w-full"/></label><label>{{t('companySites.settleEnd')}}<input v-model="end" type="datetime-local" required class="input mt-2 w-full"/></label><button class="btn btn-primary sm:col-span-3" :disabled="busy">{{t('companySites.settle')}}</button></form></template>
  <TotpStepUpDialog :controller="stepUp"/></div></AppLayout></template>
 <script setup lang="ts">
-import {onMounted,reactive,ref} from 'vue';import {useI18n} from 'vue-i18n';import AppLayout from '@/components/layout/AppLayout.vue';import SmartOpsPageHeader from '@/components/admin/operations/SmartOpsPageHeader.vue';import NewFeatureBadge from '@/components/common/NewFeatureBadge.vue';import {NEW_FEATURE_NOTICES} from '@/constants/newFeatureNotices';import {useAuthStore,useAppStore} from '@/stores';import {apiClient} from '@/api/client';import {useStepUp,isStepUpCancelled} from '@/composables/useStepUp';import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue';import type {Subsite,SubsiteGroup} from '@/api/subsites';import {extractTeamErrorMessage} from '@/utils/teamFormat'
-const {t}=useI18n();const auth=useAuthStore();const app=useAppStore();const stepUp=useStepUp();const busy=ref(false);const error=ref('');const sites=ref<Subsite[]>([]);const selected=ref<Subsite|null>(null);const groups=ref<{id:number;name:string}[]>([]);const prices=ref<SubsiteGroup[]>([]);const settings=reactive({teams_enabled:false,subsites_enabled:false,subsite_opening_fee:0,subsite_platform_prefix_min_length:5});const suffixText=ref('');const reservedText=ref('');const rate=reactive({group_id:0,purchase_multiplier:1,sell_multiplier:1,enabled:true,display_name:''});const operation=ref('');const start=ref('');const end=ref('')
+import {computed,onMounted,reactive,ref} from 'vue';import {useI18n} from 'vue-i18n';import AppLayout from '@/components/layout/AppLayout.vue';import SmartOpsPageHeader from '@/components/admin/operations/SmartOpsPageHeader.vue';import NewFeatureBadge from '@/components/common/NewFeatureBadge.vue';import {NEW_FEATURE_NOTICES} from '@/constants/newFeatureNotices';import {useAuthStore,useAppStore} from '@/stores';import {apiClient} from '@/api/client';import {useStepUp,isStepUpCancelled} from '@/composables/useStepUp';import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue';import type {Subsite,SubsiteGroup} from '@/api/subsites';import {extractTeamErrorMessage} from '@/utils/teamFormat'
+const {t}=useI18n();const auth=useAuthStore();const app=useAppStore();const stepUp=useStepUp();const busy=ref(false);const error=ref('');const sites=ref<Subsite[]>([]);const selected=ref<Subsite|null>(null);const groups=ref<DistributionGroup[]>([]);const prices=ref<SubsiteGroup[]>([]);const settings=reactive({teams_enabled:false,subsites_enabled:false,subsite_opening_fee:0,subsite_platform_prefix_min_length:5});const suffixText=ref('');const reservedText=ref('');const operation=ref('');const start=ref('');const end=ref('')
 async function action(fn:()=>Promise<unknown>){if(busy.value)return;busy.value=true;error.value='';try{await fn()}catch(e){if(!isStepUpCancelled(e))error.value=extractTeamErrorMessage(e,t('common.error'))}finally{busy.value=false}}
-async function load(){const [a,b,c]=await Promise.all([apiClient.get('/admin/collaboration/settings'),apiClient.get<Subsite[]>('/admin/subsites'),apiClient.get<{items:{id:number;name:string}[]}>('/admin/groups',{params:{page_size:100}})]);Object.assign(settings,a.data);suffixText.value=((a.data as {subsite_platform_domain_suffixes?:string[]}).subsite_platform_domain_suffixes||[]).join('\n');reservedText.value=((a.data as {subsite_platform_reserved_prefixes?:string[]}).subsite_platform_reserved_prefixes||[]).join('\n');sites.value=b.data;groups.value=c.data.items||[]}
-const saveSettings=()=>action(async()=>{const payload={...settings,subsite_platform_domain_suffixes:suffixText.value.split('\n').map(s=>s.trim()).filter(Boolean),subsite_platform_reserved_prefixes:reservedText.value.split('\n').map(s=>s.trim().toLowerCase()).filter(Boolean)};await stepUp.run(()=>apiClient.put('/admin/collaboration/settings',payload));await app.fetchPublicSettings(true)})
+interface DistributionGroup {
+  id: number
+  name: string
+  enabled: boolean
+  minimum: number | null
+  rate_multiplier: number
+}
+const policyGroup = ref(0)
+const grantID = ref(0)
+const policy = reactive<{enabled: boolean; minimum: number | ''}>({enabled: false, minimum: ''})
+const currentGroup = computed(() => groups.value.find(g => g.id === policyGroup.value))
+const available = computed(() => groups.value.filter(g => g.enabled && !prices.value.some(s => s.group_id === g.id && s.enabled)))
+function readPolicy() {
+  policy.enabled = currentGroup.value?.enabled ?? false
+  policy.minimum = currentGroup.value?.minimum ?? ''
+}
+async function refreshDistribution() {
+  groups.value = (await apiClient.get<DistributionGroup[]>('/admin/subsites/distribution')).data
+  if (!currentGroup.value) policyGroup.value = groups.value[0]?.id ?? 0
+  readPolicy()
+  grantID.value = available.value[0]?.id ?? 0
+}
+async function load() {
+  const [teams, list, sub] = await Promise.all([
+    apiClient.get('/admin/collaboration/settings'), apiClient.get<Subsite[]>('/admin/subsites'),
+    apiClient.get('/admin/subsites/settings')
+  ])
+  Object.assign(settings, teams.data, sub.data)
+  suffixText.value = (sub.data.subsite_platform_domain_suffixes ?? []).join('\n')
+  reservedText.value = (sub.data.subsite_platform_reserved_prefixes ?? []).join('\n')
+  sites.value = list.data
+  selected.value = null
+  await refreshDistribution()
+}
+const saveTeams = () => action(async () => {
+  const payload = { teams_enabled: settings.teams_enabled }
+  await stepUp.run(() => apiClient.put('/admin/collaboration/settings', payload))
+  await app.fetchPublicSettings(true)
+  app.showSuccess(t('common.success'))
+})
+const saveSettings = () => action(async () => {
+  const payload = {
+    subsites_enabled: settings.subsites_enabled, subsite_opening_fee: settings.subsite_opening_fee,
+    subsite_platform_prefix_min_length: settings.subsite_platform_prefix_min_length,
+    subsite_platform_domain_suffixes: suffixText.value.split('\n').map(s => s.trim()).filter(Boolean),
+    subsite_platform_reserved_prefixes: reservedText.value.split('\n').map(s => s.trim().toLowerCase()).filter(Boolean)
+  }
+  await stepUp.run(() => apiClient.put('/admin/subsites/settings', payload))
+  await app.fetchPublicSettings(true)
+  app.showSuccess(t('common.success'))
+})
+const saveDistribution = () => action(async () => {
+  if (!currentGroup.value) return
+  const payload = { group_id: policyGroup.value, enabled: policy.enabled, minimum: policy.minimum === '' ? null : policy.minimum }
+  await stepUp.run(() => apiClient.put('/admin/subsites/distribution', payload))
+  await refreshDistribution()
+  app.showSuccess(t('common.success'))
+})
 const status=(s:Subsite,value:string)=>action(async()=>{await stepUp.run(()=>apiClient.put(`/admin/subsites/${s.id}/status`,{status:value}));await load()})
-const selectSite=(s:Subsite)=>action(async()=>{selected.value=s;prices.value=(await apiClient.get<SubsiteGroup[]>(`/admin/subsites/${s.id}/groups`)).data})
-const saveRate=()=>action(async()=>{if(!selected.value)return;const id=selected.value.id;await stepUp.run(()=>apiClient.put(`/admin/subsites/${id}/groups`,rate));prices.value=(await apiClient.get<SubsiteGroup[]>(`/admin/subsites/${id}/groups`)).data})
+async function readGrants(site: Subsite) {
+  const result = await apiClient.get<SubsiteGroup[]>(`/admin/subsites/${site.id}/groups`)
+  selected.value = site
+  prices.value = result.data
+  grantID.value = available.value[0]?.id ?? 0
+}
+const selectSite = (site: Subsite) => action(async () => {
+  selected.value = null
+  await readGrants(site)
+})
+const saveRate = () => action(async () => {
+  const site = selected.value
+  const id = grantID.value
+  if (!site || site.status === 'closed' || !available.value.some(g => g.id === id)) return
+  await stepUp.run(() => apiClient.put(`/admin/subsites/${site.id}/groups`, { group_ids: [id] }))
+  await readGrants(site)
+  await refreshDistribution()
+  if (!groups.value.some(g => g.id === id && g.enabled) || !prices.value.some(g => g.group_id === id && g.enabled)) {
+    error.value = t('companySites.grantFailed')
+    return
+  }
+  app.showSuccess(t('common.success'))
+})
 const settle=()=>action(async()=>{if(!selected.value)return;await stepUp.run(()=>apiClient.post(`/admin/subsites/${selected.value?.id}/settle`,{operation_id:operation.value,start:new Date(start.value).toISOString(),end:new Date(end.value).toISOString()}));app.showSuccess(t('common.success'))})
 onMounted(()=>action(load))
 </script>

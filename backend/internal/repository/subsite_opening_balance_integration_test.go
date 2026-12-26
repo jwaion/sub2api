@@ -82,7 +82,7 @@ func TestOpeningQueuedDebit(t *testing.T) {
 			} else {
 				require.Zero(t, pending)
 			}
-			in := service.SubsiteOpeningInput{SiteName: "Example", AdminPassword: uuid.NewString(), DomainMode: "none"}
+			in := service.SubsiteOpeningInput{SiteName: "Example", DomainMode: "none"}
 			_, openErr := sites.OpenSite(ctx, cmd.UserID, in)
 			snapshot("after opening")
 			if openErr == nil {
