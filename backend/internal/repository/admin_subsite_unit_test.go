@@ -17,14 +17,20 @@ func TestSubsiteAuthorizeGroupsIdempotent(t *testing.T) {
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	_, err = db.Exec(`CREATE TABLE subsites(id INTEGER PRIMARY KEY, status TEXT);
-		CREATE TABLE groups(id INTEGER PRIMARY KEY, name TEXT, subsite_distributable BOOLEAN, deleted_at TEXT, status TEXT DEFAULT 'active', subscription_type TEXT DEFAULT 'standard');
+		CREATE TABLE groups(id INTEGER PRIMARY KEY, name TEXT, subsite_distributable BOOLEAN, deleted_at TEXT, status TEXT DEFAULT 'active', subscription_type TEXT DEFAULT 'standard', upstream_subsite_id INTEGER);
 		CREATE TABLE subsite_groups(subsite_id INTEGER, group_id INTEGER, enabled BOOLEAN, distribution_authorized BOOLEAN DEFAULT FALSE,
 			display_name TEXT DEFAULT '', purchase_multiplier REAL, sell_multiplier REAL, markup_override REAL, PRIMARY KEY(subsite_id, group_id));
 		INSERT INTO subsites VALUES (7,'active'),(8,'closed');
-		INSERT INTO groups(id,name,subsite_distributable,deleted_at) VALUES (1,'one',TRUE,NULL),(2,'two',TRUE,NULL),(3,'private',FALSE,NULL),(4,'deleted',TRUE,'now');`)
+		INSERT INTO groups(id,name,subsite_distributable,deleted_at) VALUES (1,'one',TRUE,NULL),(2,'two',TRUE,NULL),(3,'private',FALSE,NULL),(4,'deleted',TRUE,'now');
+		INSERT INTO groups(id,name,subsite_distributable,upstream_subsite_id) VALUES (5,'other site',TRUE,9);`)
 	require.NoError(t, err)
 	repo := NewSubsiteRepository(db)
 	ctx := context.Background()
+	// A self-operated group is private to its owning site, even when its
+	// distribution flag is enabled by mistake. Bulk grants below must skip it too.
+	granted, err := repo.AuthorizeGroups(ctx, 7, false, []int64{5})
+	require.NoError(t, err)
+	require.Zero(t, granted)
 	added, err := repo.AuthorizeGroups(ctx, 7, false, []int64{1, 1, 3, 4})
 	require.NoError(t, err)
 	require.EqualValues(t, 1, added)

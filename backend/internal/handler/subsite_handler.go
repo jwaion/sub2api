@@ -221,6 +221,17 @@ func (h *SubsiteHandler) Groups(c *gin.Context) {
 			response.ErrorFrom(c, e)
 			return
 		}
+		// Preserve the existing public price source vocabulary across resolver changes.
+		for i := range v {
+			switch v[i].Source {
+			case "floor", "global":
+				v[i].Source = "site"
+			case "override":
+				v[i].Source = "group"
+			case "sell_multiplier":
+				v[i].Source = "fixed"
+			}
+		}
 		response.Success(c, v)
 		return
 	}
@@ -295,4 +306,7 @@ func RegisterSubsiteRoutes(v1 *gin.RouterGroup, h *SubsiteHandler, jwt middlewar
 	g.PUT("/:id/markup", h.Markup)
 	g.GET("/:id/customers", h.Customers)
 	g.GET("/:id/ledger", h.Ledger)
+	g.GET("/:id/commissions", h.OwnerWallet)
+	g.POST("/:id/commissions", h.SpendCommission)
+	g.POST("/:id/upstream-groups", h.CreateUpstreamGroup)
 }

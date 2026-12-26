@@ -57,6 +57,16 @@ func TestSubsiteDistributionReauthorizationAndPricing(t *testing.T) {
 		require.Equal(t, buy, rows[0].Floor)
 		require.Equal(t, sell, rows[0].EffectiveSellMultiplier)
 	}
+	// Private rates apply only to customers of that site. A legacy rate
+	// attached to its main-site owner cannot change public prices.
+	_, err = db.ExecContext(ctx, `INSERT INTO subsite_user_group_rates(subsite_id,user_id,group_id,rate_multiplier)
+	    VALUES (7891,7891,7891,0.3),(7891,7894,7891,0.4)`)
+	require.NoError(t, err)
+	for _, uid := range []int64{7891, 7894} {
+		rate, err := r.GetUserGroupRate(ctx, 7891, uid, 7891)
+		require.NoError(t, err)
+		require.Nil(t, rate)
+	}
 	verify(7891, 7893, 1, 1)
 	rows, err := svc.OwnerGroups(ctx, 7891, 7892)
 	require.NoError(t, err)
@@ -70,6 +80,18 @@ func TestSubsiteDistributionReauthorizationAndPricing(t *testing.T) {
 	markup := .25
 	require.NoError(t, svc.SetOwnerOverride(ctx, 7892, 7892, 7891, service.SubsiteOwnerOverride{MarkupOverride: &markup}))
 	verify(7892, 7894, .6, .75)
+	private := .7
+	require.NoError(t, r.SetUserGroupRate(ctx, 7892, 7894, 7891, &private))
+	snapshot, err := terms.GetAgentBillingTerms(ctx, 7894, 7891)
+	require.NoError(t, err)
+	require.NotNil(t, snapshot)
+	require.Equal(t, .6, snapshot.PurchaseMultiplier)
+	require.Equal(t, .7, snapshot.SellMultiplier)
+	existing, err := svc.OwnerGroups(ctx, 7892, 7892)
+	require.NoError(t, err)
+	require.Len(t, existing, 1)
+	require.Equal(t, .75, existing[0].EffectiveSellMultiplier)
+	require.NoError(t, r.SetUserGroupRate(ctx, 7892, 7894, 7891, nil))
 	authorize(7892, 0)
 	verify(7892, 7894, .6, .75)
 	require.NoError(t, r.SetDistributionGroup(ctx, 7891, false, nil))

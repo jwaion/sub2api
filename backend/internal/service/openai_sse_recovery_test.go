@@ -327,3 +327,27 @@ func TestOpenAISSERecoveryKeepsSoleInput(t *testing.T) {
 		require.Nil(t, filtered)
 	}
 }
+
+// Once a stream was retried for a precise rejection, a second rejection
+// must terminate the request, even if it suggests an alternate effort.
+func TestOpenAISSERecoveryEffortBudget(t *testing.T) {
+	first := encryptedSSERetryEvent(strings.TrimSuffix(locatorFailure("AAAA...1111"), "}") + `,"type":"error"}`)
+	second := newStreamLineageSSEResponse(`{"error":{"message":"Choose reasoning effort low, medium, high, xhigh or max for this model"}}`)
+	second.StatusCode = 400
+	second.Header.Set("Content-Type", "application/json")
+	u := &httpUpstreamSequenceRecorder{responses: []*http.Response{newStreamLineageSSEResponse(first), second, newStreamLineageSSEResponse(streamLineageDoneEvent)}}
+	s := newStreamLineageHTTPService(u)
+	s.settingService = NewSettingService(&history400SettingsRepo{values: map[string]string{SettingKeyOpenAI400OmitEncryptedHistoryEnabled: "true", SettingKeyOpenAISSERecoveryNextTurnEnabled: "false"}}, s.cfg)
+	a := newStreamLineageHTTPAccount()
+	body := history400Body(history400Input, true)
+	c, _ := newStreamLineageTestContext("sse-effort")
+	c.Set("api_key", &APIKey{ID: 11, AllowLongContext: true})
+	ctx := s.WithOpenAIAgentMessageRecovery(context.Background(), c, body, "sse-effort", "gpt-5.1")
+	c.Request = c.Request.WithContext(ctx)
+	_, err := s.Forward(ctx, c, a, body)
+	require.Error(t, err)
+	require.Equal(t, 2, u.callCount)
+	require.Contains(t, string(u.bodies[0]), "AAAA-fixture-1111")
+	require.NotContains(t, string(u.bodies[1]), "AAAA-fixture-1111")
+	require.Contains(t, string(u.bodies[1]), "BBBB-fixture-2222")
+}

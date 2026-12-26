@@ -87,13 +87,23 @@ func TestRepairMatureProductionUpgradeAndRollbackBoundary(t *testing.T) {
 				require.NoError(t, db.QueryRowContext(ctx, `SELECT jsonb_build_object('user',(SELECT to_jsonb(u) FROM users u WHERE id=$1),'channels',(SELECT jsonb_agg(to_jsonb(c) ORDER BY id) FROM channels c),'accounts',(SELECT jsonb_agg(jsonb_build_object('domestic_route_probe_at', NULL, 'stream_only', false) || to_jsonb(a) ORDER BY id) FROM accounts a),'ops',(SELECT value FROM settings WHERE key='account_ops_notifications_v1'))::text`, userID).Scan(&raw))
 				return raw
 			}
-			// Older user rows predate ticket penalties. Fill only absent keys in
-			// the expected snapshot. Upgraded and rolled-back rows stay unmodified.
+			// Only fill columns absent in the pre-upgrade snapshot. Keep the
+			// complete actual rows for both the upgrade and rollback comparisons.
 			var before string
-			require.NoError(t, db.QueryRowContext(ctx, `SELECT jsonb_set($1::jsonb, '{user}',
-				jsonb_build_object('support_ticket_banned', false,
-					'support_ticket_temp_banned_until', NULL, 'support_ticket_penalty_stage', 0)
-				|| ($1::jsonb -> 'user'))::text`, snapshot()).Scan(&before))
+			require.NoError(t, db.QueryRowContext(ctx, `WITH prior AS (SELECT $1::jsonb AS doc)
+				SELECT (doc || jsonb_build_object(
+					'user', jsonb_build_object('support_ticket_banned', false,
+						'support_ticket_temp_banned_until', NULL, 'support_ticket_penalty_stage', 0,
+						'supplier_id', NULL) || (doc -> 'user'),
+					'accounts', (SELECT jsonb_agg(jsonb_build_object(
+						'supplier_id', NULL, 'supplier_review_status', 'none',
+						'supplier_reviewed_by', NULL, 'supplier_reviewed_at', NULL,
+						'supplier_declared_rate', NULL, 'supplier_review_note', '',
+						'supplier_paused', false, 'supply_allow_distillation_group', false,
+						'supply_forbid_distillation', false, 'supply_forbid_coding_annotation', false,
+						'upstream_subsite_id', NULL) || item ORDER BY pos)
+						FROM jsonb_array_elements(doc -> 'accounts') WITH ORDINALITY AS a(item, pos))
+				))::text FROM prior`, snapshot()).Scan(&before))
 			var wg sync.WaitGroup
 			errs := make(chan error, 2)
 			for range 2 {
@@ -106,6 +116,16 @@ func TestRepairMatureProductionUpgradeAndRollbackBoundary(t *testing.T) {
 				require.NoError(t, err)
 			}
 			require.JSONEq(t, before, snapshot(), "upgrade cannot alter canonical/account_ops state")
+			var independent bool
+			require.NoError(t, db.QueryRowContext(ctx, `SELECT u.supplier_id IS NULL
+				AND a.supplier_id IS NULL AND a.upstream_subsite_id IS NULL
+				AND a.supplier_review_status='none' AND a.supplier_review_note=''
+				AND a.supplier_reviewed_by IS NULL AND a.supplier_reviewed_at IS NULL
+				AND a.supplier_declared_rate IS NULL AND NOT a.supplier_paused
+				AND NOT a.supply_allow_distillation_group AND NOT a.supply_forbid_distillation
+				AND NOT a.supply_forbid_coding_annotation
+				FROM users u CROSS JOIN accounts a WHERE u.id=$1 AND a.name='retained-account'`, userID).Scan(&independent))
+			require.True(t, independent, "upgrades and fresh installs must not enroll ordinary users or accounts in supplier or subsite policies")
 			var unpenalized bool
 			require.NoError(t, db.QueryRowContext(ctx, `SELECT NOT support_ticket_banned
 				AND support_ticket_temp_banned_until IS NULL AND support_ticket_penalty_stage = 0
