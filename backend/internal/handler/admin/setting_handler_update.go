@@ -395,12 +395,20 @@ type UpdateSettingsRequest struct {
 	OpenAISameUserContinuationEnabled    *bool   `json:"openai_same_user_continuation_enabled"`
 	OpenAI400OmitEncryptedHistoryEnabled *bool   `json:"openai_400_omit_encrypted_history_enabled"`
 
-	OpenAISSERecoveryEnabled            *bool `json:"openai_sse_recovery_enabled"`
-	OpenAISSERecoveryPreciseEnabled     *bool `json:"openai_sse_recovery_precise_enabled"`
-	OpenAISSERecoveryLossyEnabled       *bool `json:"openai_sse_recovery_lossy_enabled"`
-	OpenAISSERecoveryNextTurnEnabled    *bool `json:"openai_sse_recovery_next_turn_enabled"`
-	OpenAISSERecoveryCrossThreadEnabled *bool `json:"openai_sse_recovery_cross_thread_enabled"`
-	OpenAISSERecoveryTTLHours           *int  `json:"openai_sse_recovery_ttl_hours"`
+	OpenAISSERecoveryEnabled                  *bool `json:"openai_sse_recovery_enabled"`
+	OpenAISSERecoveryPreciseEnabled           *bool `json:"openai_sse_recovery_precise_enabled"`
+	OpenAISSERecoveryLossyEnabled             *bool `json:"openai_sse_recovery_lossy_enabled"`
+	OpenAISSERecoveryNextTurnEnabled          *bool `json:"openai_sse_recovery_next_turn_enabled"`
+	OpenAISSERecoveryCrossThreadEnabled       *bool `json:"openai_sse_recovery_cross_thread_enabled"`
+	OpenAISSERecoveryTTLHours                 *int  `json:"openai_sse_recovery_ttl_hours"`
+	OpenAISSERecoveryRedactedEnabled          *bool `json:"openai_sse_recovery_redacted_enabled"`
+	OpenAISSERecoverySuspectEnabled           *bool `json:"openai_sse_recovery_suspect_enabled"`
+	OpenAISSERecoverySuspectTTLMinutes        *int  `json:"openai_sse_recovery_suspect_ttl_minutes"`
+	OpenAISSERecoveryEnhancedOutputEnabled    *bool `json:"openai_sse_recovery_enhanced_output_enabled"`
+	OpenAIAdmissionRecoveryEnabled            *bool `json:"openai_admission_recovery_enabled"`
+	OpenAIAdmissionRecoverySameAccountEnabled *bool `json:"openai_admission_recovery_same_account_enabled"`
+	OpenAIAdmissionRecoveryFailoverEnabled    *bool `json:"openai_admission_recovery_failover_enabled"`
+	OpenAIAdmissionRecoveryDelayMS            *int  `json:"openai_admission_recovery_delay_ms"`
 
 	// Available Channels feature switch (user-facing)
 	AvailableChannelsEnabled *bool `json:"available_channels_enabled"`
@@ -683,7 +691,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	auditReq := settingsAuditRequest(req)
 	omitted := omittedSettingKeys(sentFields)
 	// An older client must not rewrite switches from a stale snapshot during
-	// a concurrent change. Null is not an explicit switch or retention period.
+	// a concurrent change. Reject explicit null for all recovery settings.
 	for _, key := range service.OpenAISSERecoverySettingKeys() {
 		if raw, sent := sentFields[key]; !sent {
 			omitted[key] = struct{}{}
@@ -694,6 +702,14 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	}
 	if hours := req.OpenAISSERecoveryTTLHours; hours != nil && (*hours < 1 || *hours > service.MaxOpenAISSERecoveryTTLHours) {
 		response.BadRequest(c, "openai_sse_recovery_ttl_hours must be between 1 and 168")
+		return
+	}
+	if minutes := req.OpenAISSERecoverySuspectTTLMinutes; minutes != nil && (*minutes < 1 || *minutes > service.MaxOpenAISSERecoverySuspectTTLMinutes) {
+		response.BadRequest(c, "openai_sse_recovery_suspect_ttl_minutes must be between 1 and 30")
+		return
+	}
+	if delay := req.OpenAIAdmissionRecoveryDelayMS; delay != nil && (*delay < 0 || *delay > service.MaxOpenAIAdmissionRecoveryDelayMS) {
+		response.BadRequest(c, "openai_admission_recovery_delay_ms must be between 0 and 3000")
 		return
 	}
 	if _, sent := sentFields[service.SettingKeyPerRequestZeroUsagePolicy]; sent && req.PerRequestZeroUsagePolicy == nil {
@@ -2619,12 +2635,20 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			return previousSettings.OpenAI400OmitEncryptedHistoryEnabled
 		}(),
 		OpenAISSERecovery: service.OpenAISSERecoverySettings{
-			Enabled:            boolValueOrDefault(req.OpenAISSERecoveryEnabled, previousSettings.OpenAISSERecovery.Enabled),
-			PreciseEnabled:     boolValueOrDefault(req.OpenAISSERecoveryPreciseEnabled, previousSettings.OpenAISSERecovery.PreciseEnabled),
-			LossyEnabled:       boolValueOrDefault(req.OpenAISSERecoveryLossyEnabled, previousSettings.OpenAISSERecovery.LossyEnabled),
-			NextTurnEnabled:    boolValueOrDefault(req.OpenAISSERecoveryNextTurnEnabled, previousSettings.OpenAISSERecovery.NextTurnEnabled),
-			CrossThreadEnabled: boolValueOrDefault(req.OpenAISSERecoveryCrossThreadEnabled, previousSettings.OpenAISSERecovery.CrossThreadEnabled),
-			TTLHours:           intValueOrDefault(req.OpenAISSERecoveryTTLHours, previousSettings.OpenAISSERecovery.TTLHours),
+			Enabled:                     boolValueOrDefault(req.OpenAISSERecoveryEnabled, previousSettings.OpenAISSERecovery.Enabled),
+			PreciseEnabled:              boolValueOrDefault(req.OpenAISSERecoveryPreciseEnabled, previousSettings.OpenAISSERecovery.PreciseEnabled),
+			LossyEnabled:                boolValueOrDefault(req.OpenAISSERecoveryLossyEnabled, previousSettings.OpenAISSERecovery.LossyEnabled),
+			NextTurnEnabled:             boolValueOrDefault(req.OpenAISSERecoveryNextTurnEnabled, previousSettings.OpenAISSERecovery.NextTurnEnabled),
+			CrossThreadEnabled:          boolValueOrDefault(req.OpenAISSERecoveryCrossThreadEnabled, previousSettings.OpenAISSERecovery.CrossThreadEnabled),
+			TTLHours:                    intValueOrDefault(req.OpenAISSERecoveryTTLHours, previousSettings.OpenAISSERecovery.TTLHours),
+			RedactedEnabled:             boolValueOrDefault(req.OpenAISSERecoveryRedactedEnabled, previousSettings.OpenAISSERecovery.RedactedEnabled),
+			SuspectEnabled:              boolValueOrDefault(req.OpenAISSERecoverySuspectEnabled, previousSettings.OpenAISSERecovery.SuspectEnabled),
+			SuspectTTLMinutes:           intValueOrDefault(req.OpenAISSERecoverySuspectTTLMinutes, previousSettings.OpenAISSERecovery.SuspectTTLMinutes),
+			EnhancedOutputEnabled:       boolValueOrDefault(req.OpenAISSERecoveryEnhancedOutputEnabled, previousSettings.OpenAISSERecovery.EnhancedOutputEnabled),
+			AdmissionEnabled:            boolValueOrDefault(req.OpenAIAdmissionRecoveryEnabled, previousSettings.OpenAISSERecovery.AdmissionEnabled),
+			AdmissionSameAccountEnabled: boolValueOrDefault(req.OpenAIAdmissionRecoverySameAccountEnabled, previousSettings.OpenAISSERecovery.AdmissionSameAccountEnabled),
+			AdmissionFailoverEnabled:    boolValueOrDefault(req.OpenAIAdmissionRecoveryFailoverEnabled, previousSettings.OpenAISSERecovery.AdmissionFailoverEnabled),
+			AdmissionDelayMS:            intValueOrDefault(req.OpenAIAdmissionRecoveryDelayMS, previousSettings.OpenAISSERecovery.AdmissionDelayMS),
 		},
 		AvailableChannelsEnabled: func() bool {
 			if req.AvailableChannelsEnabled != nil {

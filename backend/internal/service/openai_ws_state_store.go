@@ -111,6 +111,7 @@ type defaultOpenAIWSStateStore struct {
 	sessionInvalidEncryptedMu sync.RWMutex
 	sessionInvalidEncrypted   map[string]openAIWSInvalidEncryptedBinding
 	sseRejected               openAISSERejectionMemory
+	sseSuspect                openAISSESuspectMemory
 
 	lastCleanupUnixNano atomic.Int64
 }

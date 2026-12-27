@@ -99,6 +99,12 @@
                 />
                 <NewFeatureBadge
                   v-if="tab.key === 'gateway'"
+                  :notice-id="NEW_FEATURE_NOTICES.openaiAdmissionRecovery"
+                  :user-id="authStore.user?.id"
+                  class="settings-tab-badge"
+                />
+                <NewFeatureBadge
+                  v-if="tab.key === 'gateway'"
                   :notice-id="NEW_FEATURE_NOTICES.betaPolicyAllowlists"
                   :user-id="authStore.user?.id"
                   class="settings-tab-badge"
@@ -5901,11 +5907,38 @@
                 v-model="form.openai_sse_recovery_enabled"
                 v-model:precise="form.openai_sse_recovery_precise_enabled"
                 v-model:lossy="form.openai_sse_recovery_lossy_enabled"
+                v-model:redacted="form.openai_sse_recovery_redacted_enabled"
                 v-model:next-turn="form.openai_sse_recovery_next_turn_enabled"
                 v-model:cross-thread="form.openai_sse_recovery_cross_thread_enabled"
                 v-model:ttl-hours="form.openai_sse_recovery_ttl_hours"
+                v-model:suspect="form.openai_sse_recovery_suspect_enabled"
+                v-model:suspect-ttl-minutes="form.openai_sse_recovery_suspect_ttl_minutes"
                 :user-id="authStore.user?.id"
               />
+              <OpenAIAdmissionRecoverySettings
+                v-model="form.openai_admission_recovery_enabled"
+                v-model:same-account="form.openai_admission_recovery_same_account_enabled"
+                v-model:delay-ms="form.openai_admission_recovery_delay_ms"
+                v-model:failover="form.openai_admission_recovery_failover_enabled"
+                :user-id="authStore.user?.id"
+              />
+              <div class="flex items-start justify-between gap-4 border-b border-gray-100 pb-5 dark:border-dark-700">
+                <div>
+                  <label for="openai-sse-recovery-enhanced-output" class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                    {{ t("admin.settings.gatewayForwarding.sseRecovery.enhancedOutput") }}
+                  </label>
+                  <p id="sse-recovery-enhanced-output-hint" class="mt-1 max-w-2xl text-xs text-gray-500 dark:text-gray-400">
+                    {{ t("admin.settings.gatewayForwarding.sseRecovery.enhancedOutputHint") }}
+                  </p>
+                </div>
+                <Toggle
+                  id="openai-sse-recovery-enhanced-output"
+                  v-model="form.openai_sse_recovery_enhanced_output_enabled"
+                  :disabled="!form.openai_sse_recovery_enabled && !form.openai_admission_recovery_enabled"
+                  aria-describedby="sse-recovery-enhanced-output-hint"
+                  data-testid="openai-sse-recovery-enhanced-output-toggle"
+                />
+              </div>
 
               <!-- OpenAI Responses 首 token 统计 -->
               <div class="border-b border-gray-100 pb-5 dark:border-dark-700 md:col-span-2">
@@ -10417,6 +10450,7 @@ import { defaultPlazaCurrencySettings } from '@/utils/plazaCurrency'
 import EncryptedHistory409Settings from "@/components/settings/EncryptedHistory409Settings.vue";
 import EncryptedHistory400Settings from "@/components/settings/EncryptedHistory400Settings.vue";
 import EncryptedHistorySSESettings from "@/components/settings/EncryptedHistorySSESettings.vue";
+import OpenAIAdmissionRecoverySettings from "@/components/settings/OpenAIAdmissionRecoverySettings.vue";
 import { excelBPSImageLimits } from "@/utils/excelBPSImageLimits";
 import { ref, reactive, computed, onMounted, watch } from "vue";
 import { listPlatformIds } from "@/constants/platformCatalog";
@@ -11211,6 +11245,8 @@ type SettingsForm = Omit<
   | "wechat_connect_mobile_enabled"
   | "openai_oauth_scheduling_rate_multiplier"
   | "openai_sse_recovery_ttl_hours"
+  | "openai_sse_recovery_suspect_ttl_minutes"
+  | "openai_admission_recovery_delay_ms"
 > & {
   email_code_protection: EmailCodeProtection;
   /** Form always binds a concrete boolean (SystemSettings marks this optional). */
@@ -11248,6 +11284,8 @@ type SettingsForm = Omit<
   openai_low_upstream_rate_priority_enabled: boolean;
   openai_oauth_scheduling_rate_multiplier: number | "" | null;
   openai_sse_recovery_ttl_hours: number | "";
+  openai_sse_recovery_suspect_ttl_minutes: number | "";
+  openai_admission_recovery_delay_ms: number | "";
   openai_advanced_scheduler_enabled: boolean;
   openai_advanced_scheduler_sticky_weighted_enabled: boolean;
   openai_advanced_scheduler_subscription_priority_enabled: boolean;
@@ -11544,6 +11582,14 @@ const form = reactive<SettingsForm>({
   openai_sse_recovery_next_turn_enabled: true,
   openai_sse_recovery_cross_thread_enabled: true,
   openai_sse_recovery_ttl_hours: 24,
+  openai_sse_recovery_redacted_enabled: true,
+  openai_sse_recovery_suspect_enabled: false,
+  openai_sse_recovery_suspect_ttl_minutes: 10,
+  openai_admission_recovery_enabled: false,
+  openai_admission_recovery_same_account_enabled: true,
+  openai_admission_recovery_failover_enabled: true,
+  openai_admission_recovery_delay_ms: 500,
+  openai_sse_recovery_enhanced_output_enabled: true,
   // Identity patch (Claude -> Gemini)
   enable_identity_patch: true,
   identity_patch_prompt: "",
@@ -12652,16 +12698,45 @@ const trackedSwitchKeys = [
   "openai_sse_recovery_lossy_enabled",
   "openai_sse_recovery_next_turn_enabled",
   "openai_sse_recovery_cross_thread_enabled",
+  "openai_sse_recovery_redacted_enabled",
+  "openai_sse_recovery_suspect_enabled",
+  "openai_admission_recovery_enabled",
+  "openai_admission_recovery_same_account_enabled",
+  "openai_admission_recovery_failover_enabled",
+  "openai_sse_recovery_enhanced_output_enabled",
 ] as const;
 const savedSwitches = new Map<(typeof trackedSwitchKeys)[number], boolean>();
-let savedRecoveryTTL = 24;
+const nextTurnRecoveryEnabled = () => form.openai_sse_recovery_enabled && form.openai_sse_recovery_next_turn_enabled;
+const recoveryNumberFields = [
+  {
+    key: "openai_sse_recovery_ttl_hours" as const,
+    min: 1, max: 168, saved: 24,
+    active: nextTurnRecoveryEnabled,
+    error: "admin.settings.gatewayForwarding.sseRecovery.ttlInvalid",
+  },
+  {
+    key: "openai_sse_recovery_suspect_ttl_minutes" as const,
+    min: 1, max: 30, saved: 10,
+    active: () => nextTurnRecoveryEnabled() && form.openai_sse_recovery_suspect_enabled,
+    error: "admin.settings.gatewayForwarding.sseRecovery.suspectTtlInvalid",
+  },
+  {
+    key: "openai_admission_recovery_delay_ms" as const,
+    min: 0, max: 3000, saved: 500,
+    active: () => form.openai_admission_recovery_enabled && form.openai_admission_recovery_same_account_enabled,
+    error: "admin.settings.gatewayForwarding.admissionRecovery.delayInvalid",
+  },
+];
 
 let savedEmailCodeProtection = { ...defaultEmailCodeProtection };
 
 function rememberTrackedSettings() {
   form.email_code_protection = { ...defaultEmailCodeProtection, ...form.email_code_protection };
   savedEmailCodeProtection = { ...form.email_code_protection };
-  savedRecoveryTTL = form.openai_sse_recovery_ttl_hours || 24;
+  for (const field of recoveryNumberFields) {
+    const value = form[field.key];
+    if (value !== "") field.saved = value;
+  }
   for (const key of trackedSwitchKeys) {
     savedSwitches.set(key, form[key]);
   }
@@ -13023,16 +13098,18 @@ const siteBillingModeHint = computed(() =>
 async function saveSettings() {
   saving.value = true;
   try {
-    const recoveryTTL = form.openai_sse_recovery_ttl_hours;
-    if (recoveryTTL === "" || !Number.isInteger(recoveryTTL) || recoveryTTL < 1 || recoveryTTL > 168) {
-      if (form.openai_sse_recovery_enabled && form.openai_sse_recovery_next_turn_enabled) {
-        appStore.showError(t("admin.settings.gatewayForwarding.sseRecovery.ttlInvalid"));
+    for (const field of recoveryNumberFields) {
+      const value = form[field.key];
+      if (value !== "" && Number.isInteger(value) && value >= field.min && value <= field.max) continue;
+      if (field.active()) {
+        appStore.showError(t(field.error));
         if (activeTab.value !== "gateway") selectSettingsTab("gateway");
-        window.requestAnimationFrame(() => document.getElementById("openai-sse-recovery-ttl-hours")?.focus());
+        const id = field.key.replace(/_/g, "-");
+        window.requestAnimationFrame(() => document.getElementById(id)?.focus());
         return;
       }
-      // An unfinished TTL edit must never prevent switching recovery off.
-      form.openai_sse_recovery_ttl_hours = savedRecoveryTTL;
+      // An unfinished edit must never prevent switching a recovery policy off.
+      form[field.key] = field.saved;
     }
     const zeroUsage = zeroUsageEditor.value?.collectUpdate();
     if (zeroUsage?.error) {
@@ -13731,8 +13808,9 @@ async function saveSettings() {
         payload[key] = form[key];
       }
     }
-    if (form.openai_sse_recovery_ttl_hours !== savedRecoveryTTL) {
-      payload.openai_sse_recovery_ttl_hours = Number(form.openai_sse_recovery_ttl_hours);
+    for (const { key, saved } of recoveryNumberFields) {
+      const value = form[key];
+      if (value !== "" && value !== saved) payload[key] = value;
     }
 
     const updated = await settingsStepUp.run(() =>

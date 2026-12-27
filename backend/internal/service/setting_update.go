@@ -563,6 +563,12 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 		if hours := settings.OpenAISSERecovery.TTLHours; hours < 1 || hours > MaxOpenAISSERecoveryTTLHours {
 			return nil, infraerrors.BadRequest("INVALID_OPENAI_SSE_RECOVERY_TTL", "openai_sse_recovery_ttl_hours must be between 1 and 168")
 		}
+		if minutes := settings.OpenAISSERecovery.SuspectTTLMinutes; minutes < 1 || minutes > MaxOpenAISSERecoverySuspectTTLMinutes {
+			return nil, infraerrors.BadRequest("INVALID_OPENAI_SSE_RECOVERY_SUSPECT_TTL", "openai_sse_recovery_suspect_ttl_minutes must be between 1 and 30")
+		}
+		if delay := settings.OpenAISSERecovery.AdmissionDelayMS; delay < 0 || delay > MaxOpenAIAdmissionRecoveryDelayMS {
+			return nil, infraerrors.BadRequest("INVALID_OPENAI_ADMISSION_RECOVERY_DELAY", "openai_admission_recovery_delay_ms must be between 0 and 3000")
+		}
 		settings.OpenAISSERecovery.writeTo(updates)
 	}
 

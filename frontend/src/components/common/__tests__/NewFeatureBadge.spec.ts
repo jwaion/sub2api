@@ -124,6 +124,7 @@ describe('NewFeatureBadge', () => {
     ['AI operations proposal cancellation', NEW_FEATURE_NOTICES.aiOpsProposalCancel],
     ['400 encrypted history recovery', NEW_FEATURE_NOTICES.openai400OmitEncryptedHistory],
     ['SSE encrypted history recovery', NEW_FEATURE_NOTICES.openaiSSERecovery],
+    ['OpenAI admission recovery', NEW_FEATURE_NOTICES.openaiAdmissionRecovery],
     ['managed IP whitelist', NEW_FEATURE_NOTICES.ipRiskManagedWhitelist],
     ['IP access records tab', NEW_FEATURE_NOTICES.ipRiskAccessRecords],
     ['team workspace', NEW_FEATURE_NOTICES.teamWorkspace],

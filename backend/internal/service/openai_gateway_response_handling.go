@@ -100,6 +100,25 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 		s.relayOpenAICodexTurnState(c, account, resp.Header)
 	}
 
+	// A retry can return an HTTP error instead of another SSE response.
+	// Do not leak the failed attempt's stream headers onto uncommitted JSON.
+	if stageFirstOutput && !c.Writer.Written() {
+		keys := [...]string{"Content-Type", "Cache-Control", "Connection", "X-Accel-Buffering"}
+		var saved [len(keys)][]string
+		for i, key := range keys {
+			saved[i] = c.Writer.Header().Values(key)
+		}
+		defer func() {
+			if streamErr != nil && !c.Writer.Written() {
+				for i, key := range keys {
+					c.Writer.Header().Del(key)
+					for _, v := range saved[i] {
+						c.Writer.Header().Add(key, v)
+					}
+				}
+			}
+		}()
+	}
 	// Set SSE response headers
 	c.Header("Content-Type", "text/event-stream")
 	c.Header("Cache-Control", "no-cache")
@@ -488,7 +507,53 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	// Observe execution separately from delivery: a tool may start or a
 	// provider may meter work before the first user-visible text delta.
 	recoveryPolicy, _ := ctx.Value(openAIEncryptedContentRecoveryContextKey{}).(openAIEncryptedContentRecoveryPolicy)
-	var executionRisk, reportedUsage bool
+	recovery := recoveryPolicy.recovery
+	enhanced := recovery != nil && recovery.settings.EnhancedOutputEnabled && (recovery.settings.Enabled || recovery.settings.AdmissionEnabled)
+	var heartbeatFilter openAISSEHeartbeatFilter
+	var executionRisk, reportedUsage, uncertainFrame bool
+	// Malformed frames must not authorize retries through the generic EOF,
+	// timeout, or connection-reset paths, even if no text reached Gin.
+	defer func() {
+		var failover *UpstreamFailoverError
+		if (uncertainFrame || (recovery != nil && (executionRisk || reportedUsage))) && errors.As(streamErr, &failover) {
+			APIKeyGroupFailoverFromContext(ctx).Close()
+			if !clientDisconnected && !failureDelivered && !IsResponseCommitted(c) {
+				MarkResponseCommitted(c)
+				writePreOutputResponsesFailedSSE(c, http.StatusBadGateway, "incomplete_response", "Upstream stream ended without a reliable event boundary")
+			}
+			streamErr = errors.New("incomplete response after ambiguous SSE event")
+		}
+	}()
+	recoveryCandidate := func(data []byte, event string) bool {
+		if event != "error" && event != "response.failed" {
+			return false
+		}
+		if isOpenAIInvalidEncryptedContentSSE(data, event) {
+			return true
+		}
+		matched, _ := openAISSEAdmissionRejection(data, event)
+		return matched
+	}
+	admissionFailure := func(data []byte, event string) bool {
+		if recovery == nil {
+			return false
+		}
+		matched, valid := openAISSEAdmissionRejection(data, event)
+		if !matched {
+			return false
+		}
+		committed := openAIStreamClientOutputStarted(c, clientOutputStarted) || IsResponseCommitted(c)
+		signal := recovery.admission(ctx, s, c, account, recoveryPolicy.body, event, valid && !uncertainFrame,
+			committed || responsesSemanticOutputSeen || eventStartsClientOutput,
+			executionRisk || imageCounter.Count() > 0 || searchCounter > 0, reportedUsage || mediaStreamHasUsage(usage), clientDisconnected)
+		if signal != nil {
+			streamEarlyErr = signal
+		} else if !committed {
+			appendOpsUpstreamError(c, OpsUpstreamErrorEvent{AccountID: account.ID, AccountName: account.Name, Platform: account.Platform, UpstreamRequestID: upstreamRequestID,
+				UpstreamStatusCode: 503, Kind: "stream_failed_before_output", Reason: "admission_unavailable", Message: openAIAdmissionMessage})
+		}
+		return true
+	}
 	encryptedFailure := func(data []byte, event string) bool {
 		committed := openAIStreamClientOutputStarted(c, clientOutputStarted) || IsResponseCommitted(c)
 		signal := recoveryPolicy.reject(ctx, s, c, data, event,
@@ -518,21 +583,21 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	// An encrypted data line alone does not prove a complete rejection.
 	// Hold just that line up to its blank event boundary. A torn event or a
 	// second payload must never grant a replay or poison future turns.
-	var pendingEncryptedLine string
+	var pendingRejectionLine string
 	// Some API-key relays send a bare rejection before the authoritative
 	// terminal. Keep its header and payload private until a clean EOF. Other
 	// events (including text deltas) continue through the ordinary API-key path.
-	deferAPIKeyError := recoveryPolicy.recovery != nil && recoveryPolicy.recovery.settings.Enabled &&
+	deferAPIKeyError := recovery != nil && (recovery.settings.Enabled || recovery.settings.AdmissionEnabled) &&
 		!codexFailureTerminal && account != nil && account.Type == AccountTypeAPIKey
 	var pendingErrorHeader string
 	var provisionalError func()
+	var provisionalRejection []byte
 	supersedesBareError := func(event string) bool {
 		switch event {
 		case "response.completed", "response.done":
 			return true
 		case "response.incomplete", "response.cancelled", "response.canceled":
-			return recoveryPolicy.recovery != nil && recoveryPolicy.recovery.settings.Enabled &&
-				isOpenAIInvalidEncryptedContentSSE(bareErrorPayload, "error")
+			return recovery != nil && recoveryCandidate(bareErrorPayload, "error")
 		}
 		return false
 	}
@@ -546,7 +611,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 		return errors.New("incomplete upstream rejection event")
 	}
 	finalizeStream := func(cleanEOF bool) (*openaiStreamingResult, error) {
-		if pendingEncryptedLine != "" || (provisionalError != nil && (!cleanEOF || eventInProgress || pendingErrorHeader != "" ||
+		if heartbeatFilter.pending() || pendingRejectionLine != "" || (provisionalError != nil && (!cleanEOF || eventInProgress || pendingErrorHeader != "" ||
 			ctx.Err() != nil || c.Request.Context().Err() != nil || clientDisconnected)) {
 			return resultWithUsage(), incompleteRejection()
 		}
@@ -566,6 +631,9 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 		}
 		// Codex may follow an error with an authoritative terminal (including
 		// usage or even success). Only classify a lone error at end of stream.
+		if cleanEOF && codexFailureTerminal && sawBareError && !sawResponseFailed && admissionFailure(bareErrorPayload, "error") && streamEarlyErr != nil {
+			return resultWithUsage(), streamEarlyErr
+		}
 		if cleanEOF && codexFailureTerminal && sawBareError && !sawResponseFailed &&
 			isOpenAIInvalidEncryptedContentSSE(bareErrorPayload, "error") && encryptedFailure(bareErrorPayload, "error") {
 			return resultWithUsage(), streamEarlyErr
@@ -641,7 +709,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 		if scanErr == nil {
 			return nil, nil, false
 		}
-		if pendingEncryptedLine != "" || provisionalError != nil {
+		if heartbeatFilter.pending() || pendingRejectionLine != "" || provisionalError != nil {
 			return resultWithUsage(), incompleteRejection(), true
 		}
 		if errors.Is(scanErr, errOpenAIFirstOutputScannerLimit) && !firstOutputProgressObserved && !clientOutputStarted {
@@ -723,7 +791,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	// private until semantic output. The bytes do not count as client output.
 	keepaliveEventDirect := false
 	forwardsKeepaliveDirect := func(eventType string) bool {
-		return eventType == "keepalive" && stageFirstOutput && !firstOutputStage.closed && !failureDelivered && !suppressCurrentEvent
+		return recovery == nil && eventType == "keepalive" && stageFirstOutput && !firstOutputStage.closed && !failureDelivered && !suppressCurrentEvent
 	}
 	writeKeepaliveDirect := func(value string) {
 		if clientDisconnected {
@@ -759,9 +827,19 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 		if data, ok := extractOpenAISSEDataLine(line); ok {
 			dataBytes := []byte(data)
 			eventType := effectiveOpenAISSEEventType(dataBytes, pendingSSEEventType)
-			if recoveryPolicy.recovery != nil {
+			if recovery != nil {
+				recovery.observe(eventType, false)
 				executionRisk = executionRisk || openAISSEExecutionRisk(dataBytes, eventType)
 				reportedUsage = reportedUsage || openAISSEReportedUsage(dataBytes)
+			}
+			if recovery != nil && eventType == "response.failed" {
+				prior := provisionalRejection
+				if codexFailureTerminal {
+					prior = bareErrorPayload
+				}
+				if len(prior) > 0 && openAISSEConflictingRejections(recoveryPolicy.body, prior, dataBytes) {
+					uncertainFrame, recovery.uncertainFrame = true, true
+				}
 			}
 			if provisionalError != nil && openAIStreamEventTypeIsTerminal(eventType) {
 				provisionalError = nil
@@ -827,6 +905,10 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			cyberHit := false
 			if eventType == "response.failed" || eventType == "error" {
 				if codexFailureTerminal && eventType == "error" {
+					if recovery != nil && sawBareError {
+						// Multiple provisional failures cannot establish one safe target.
+						uncertainFrame, recovery.uncertainFrame = true, true
+					}
 					sawBareError = true
 					bareErrorPayload = append(bareErrorPayload[:0], dataBytes...)
 					suppressCurrentEvent = true
@@ -869,11 +951,19 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				// OAuth can emit a provisional bare error followed by success.
 				// Only an authoritative failure (or clean EOF above) can teach
 				// the cache or authorize a replacement attempt.
-				if stageFirstOutput && !cyberHit && (!codexFailureTerminal || eventType != "error") &&
+				provisionalAdmission := false
+				if recovery != nil && codexFailureTerminal && eventType == "error" {
+					provisionalAdmission, _ = openAISSEAdmissionRejection(dataBytes, eventType)
+				}
+				admissionHandled := provisionalAdmission || (stageFirstOutput && !cyberHit && (!codexFailureTerminal || eventType != "error") && admissionFailure(dataBytes, eventType))
+				if admissionHandled && streamEarlyErr != nil {
+					return
+				}
+				if stageFirstOutput && !admissionHandled && !cyberHit && (!codexFailureTerminal || eventType != "error") &&
 					isOpenAIInvalidEncryptedContentSSE(dataBytes, eventType) && encryptedFailure(dataBytes, eventType) {
 					return
 				}
-				if !outputStarted && !cyberHit {
+				if !outputStarted && !cyberHit && !admissionHandled {
 					if eventType == "response.failed" && !responsesSemanticOutputSeen && !mediaStreamHasUsage(usage) {
 						if failure := s.observeMediaEvent(ctx, c, account, mappedModel, resp.Header, mediaFailurePayload(dataBytes, bareErrorPayload), true); failure != nil {
 							sawFailedEvent = true
@@ -908,7 +998,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				}
 				if !outputStarted {
 					shouldFailover := false
-					if !cyberHit && !mediaStreamReplayBlocked(ctx, usage, responsesSemanticOutputSeen) {
+					if !admissionHandled && !uncertainFrame && !cyberHit && !mediaStreamReplayBlocked(ctx, usage, responsesSemanticOutputSeen) {
 						if eventType == "error" {
 							shouldFailover = openAIStreamErrorEventShouldFailover(dataBytes, failedMessage)
 						} else {
@@ -925,7 +1015,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 					}
 					// Configured cooldowns are independent of replay eligibility.
 					// Preserve request-scoped errors and bare-error/failed deduplication.
-					accountSideEffectsAllowed := account != nil && account.Platform == PlatformOpenAI && !cyberHit &&
+					accountSideEffectsAllowed := !admissionHandled && account != nil && account.Platform == PlatformOpenAI && !cyberHit &&
 						!isOpenAIContextWindowError(failedMessage, dataBytes) && !isOpenAIInvalidEncryptedContentSSE(dataBytes, eventType)
 					if codexFailureTerminal && eventType == "error" {
 						bareErrorAccountSideEffectsPending = accountSideEffectsAllowed
@@ -1085,6 +1175,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 					}
 				}
 				if startsClientOutput && !openAIStreamEventTypeIsTerminal(eventType) {
+					recovery.observe(eventType, true)
 					responsesSemanticOutputSeen = true
 				}
 			}
@@ -1248,8 +1339,8 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	// complete JSON document through the same reconstruction/ownership gate.
 	var recoveryData []string
 	recoveryBytes := 0
-	processSSELine := func(line string, queueDrained bool) {
-		if pendingEncryptedLine != "" {
+	processRecoveryLine := func(line string, queueDrained bool) {
+		if pendingRejectionLine != "" {
 			if strings.HasPrefix(line, ":") {
 				return
 			}
@@ -1257,8 +1348,8 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				streamEarlyErr = incompleteRejection()
 				return
 			}
-			ready := pendingEncryptedLine
-			pendingEncryptedLine = ""
+			ready := pendingRejectionLine
+			pendingRejectionLine = ""
 			if deferAPIKeyError {
 				data, _ := extractOpenAISSEDataLine(ready)
 				payload := []byte(data)
@@ -1267,6 +1358,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 						streamEarlyErr = incompleteRejection()
 						return
 					}
+					provisionalRejection = payload
 					header := pendingErrorHeader
 					pendingErrorHeader, pendingSSEEventType = "", ""
 					executionRisk = executionRisk || openAISSEExecutionRisk(payload, "error")
@@ -1301,12 +1393,12 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			(strings.Contains(line, `"code"`) || strings.Contains(line, `"message"`) || strings.Contains(line, `\u`)) {
 			if value, ok := extractOpenAISSEDataLine(line); ok {
 				data := []byte(value)
-				if isOpenAIInvalidEncryptedContentSSE(data, effectiveOpenAISSEEventType(data, pendingSSEEventType)) {
+				if recoveryCandidate(data, effectiveOpenAISSEEventType(data, pendingSSEEventType)) {
 					if len(line) > 65542 {
 						streamEarlyErr = incompleteRejection()
 						return
 					}
-					pendingEncryptedLine = line
+					pendingRejectionLine = line
 					return
 				}
 			}
@@ -1333,7 +1425,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			recoveryBytes = 0
 			// Only a bounded single-line rejection passes the full framing
 			// checks above. A reconstructed error cannot authorize a replay.
-			if recoveryPolicy.recovery != nil && isOpenAIInvalidEncryptedContentSSE(compact.Bytes(), effectiveOpenAISSEEventType(compact.Bytes(), pendingSSEEventType)) {
+			if recovery != nil && recoveryCandidate(compact.Bytes(), effectiveOpenAISSEEventType(compact.Bytes(), pendingSSEEventType)) {
 				streamEarlyErr = incompleteRejection()
 				return
 			}
@@ -1350,10 +1442,66 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 		processSSELineRaw(line, queueDrained)
 	}
 
+	// Only verified, complete heartbeat frames bypass the private initialization stage.
+	// A bad frame remains observable but can never authorize a replay.
+	passHeartbeat := func(kind string) {
+		if pendingRejectionLine != "" || pendingErrorHeader != "" || len(recoveryData) > 0 {
+			streamEarlyErr = incompleteRejection()
+			return
+		}
+		if !enhanced && kind != "keepalive" {
+			heartbeatFilter.release(processRecoveryLine)
+			processRecoveryLine("", true)
+			return
+		}
+		recovery.observe(kind, false)
+		recovery.heartbeats++
+		if clientDisconnected {
+			return
+		}
+		writeKeepaliveDirect(strings.Join(heartbeatFilter.lines, "\n") + "\n\n")
+		if v, ok := c.Get(openAIHeaderWaitWriterKey); ok {
+			if guard, ok := v.(*openAIHeaderWaitWriter); ok && guard != nil && c.Writer.Written() {
+				guard.committed = true
+			}
+		}
+		if !clientDisconnected {
+			if err := FlushGatewayResponse(w); err != nil {
+				clientDisconnected = true
+				return
+			}
+			lastDownstreamWriteAt = time.Now()
+		}
+	}
+	blockUncertain := func() {
+		uncertainFrame = true
+		if recovery != nil {
+			recovery.uncertainFrame = true
+		}
+		recovery.observe("unknown", true)
+	}
+	blockRepairedFrame := func() {
+		blockUncertain()
+		// The scanner split one data line into several documents. Release a
+		// pending header once and retire the filter before processing them.
+		heartbeatFilter.release(processRecoveryLine)
+		heartbeatFilter = openAISSEHeartbeatFilter{}
+	}
+	processSSELine := func(line string, drained bool) {
+		if recovery != nil && (!clientOutputStarted || heartbeatFilter.pending()) && !failureDelivered && !uncertainFrame {
+			heartbeatFilter.feed(line, drained, processRecoveryLine, passHeartbeat, blockUncertain)
+			return
+		}
+		processRecoveryLine(line, drained)
+	}
+
 	// 无超时/无 keepalive 的常见路径走同步扫描，减少 goroutine 与 channel 开销。
 	if streamInterval <= 0 && keepaliveInterval <= 0 && firstOutputTimeout <= 0 {
 		defer putSSEScannerBuf64K(scanBuf)
 		for documentScanner.Scan() {
+			if recovery != nil && documentScanner.repaired && !uncertainFrame {
+				blockRepairedFrame()
+			}
 			processSSELine(documentScanner.Text(), true)
 			if streamEarlyErr != nil {
 				return resultWithUsage(), streamEarlyErr
@@ -1361,7 +1509,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			// Terminal 事件完整写出后直接结束，不等上游 EOF（见下方异步循环同款说明）。
 			// Codex bare error 序列（error 后可能跟 response.failed 或翻盘的 completed）
 			// 必须继续读取，不适用提前结束。
-			if sawTerminalEvent && !eventInProgress && (!codexFailureTerminal || !sawBareError) {
+			if sawTerminalEvent && !eventInProgress && (!codexFailureTerminal || !sawBareError || sawResponseFailed) {
 				return finalizeStream(false)
 			}
 		}
@@ -1372,6 +1520,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	}
 
 	type scanEvent struct {
+		repaired  bool
 		line      string
 		err       error
 		processed chan struct{}
@@ -1422,7 +1571,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 		}()
 		for documentScanner.Scan() {
 			atomic.StoreInt64(&lastReadAt, time.Now().UnixNano())
-			if !sendEvent(scanEvent{line: documentScanner.Text()}) {
+			if !sendEvent(scanEvent{line: documentScanner.Text(), repaired: documentScanner.repaired}) {
 				return
 			}
 		}
@@ -1442,6 +1591,9 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				markEventProcessed(ev)
 				return result, err
 			}
+			if recovery != nil && ev.repaired && !uncertainFrame {
+				blockRepairedFrame()
+			}
 			processSSELine(ev.line, len(events) == 0)
 			markEventProcessed(ev)
 			if streamEarlyErr != nil {
@@ -1452,7 +1604,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 			// 靠 keepalive 维持，白白拉长尾延迟。usage 已在 terminal 事件中解析。
 			// Codex bare error 序列（error 后可能跟 response.failed 或翻盘的 completed）
 			// 必须继续读取，不适用提前结束。
-			if sawTerminalEvent && !eventInProgress && (!codexFailureTerminal || !sawBareError) {
+			if sawTerminalEvent && !eventInProgress && (!codexFailureTerminal || !sawBareError || sawResponseFailed) {
 				_ = resp.Body.Close()
 				return finalizeStream(false)
 			}
@@ -1473,7 +1625,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				intervalTimer.Reset(remaining)
 				continue
 			}
-			if pendingEncryptedLine != "" || provisionalError != nil || (codexFailureTerminal && sawBareError && !sawResponseFailed) {
+			if heartbeatFilter.pending() || pendingRejectionLine != "" || provisionalError != nil || (codexFailureTerminal && sawBareError && !sawResponseFailed) {
 				_ = resp.Body.Close()
 				return finalizeStream(false)
 			}
@@ -1517,7 +1669,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				stopFirstOutputTimer()
 				continue
 			}
-			if pendingEncryptedLine != "" || provisionalError != nil || (codexFailureTerminal && sawBareError && !sawResponseFailed && len(events) == 0) {
+			if heartbeatFilter.pending() || pendingRejectionLine != "" || provisionalError != nil || (codexFailureTerminal && sawBareError && !sawResponseFailed && len(events) == 0) {
 				_ = resp.Body.Close()
 				return finalizeStream(false)
 			}

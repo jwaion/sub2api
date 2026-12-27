@@ -6,20 +6,32 @@ import (
 	"time"
 )
 
-// OpenAISSERecoverySettings controls native Responses SSE only. Keep the saved
-// subordinate switches intact while the master switch is off.
+// OpenAISSERecoverySettings keeps SSE and admission recovery in one snapshot.
+// Each has an independent master switch and retains its subordinate settings.
 type OpenAISSERecoverySettings struct {
-	Enabled            bool `json:"openai_sse_recovery_enabled"`
-	PreciseEnabled     bool `json:"openai_sse_recovery_precise_enabled"`
-	LossyEnabled       bool `json:"openai_sse_recovery_lossy_enabled"`
-	NextTurnEnabled    bool `json:"openai_sse_recovery_next_turn_enabled"`
-	CrossThreadEnabled bool `json:"openai_sse_recovery_cross_thread_enabled"`
-	TTLHours           int  `json:"openai_sse_recovery_ttl_hours"`
+	Enabled                     bool `json:"openai_sse_recovery_enabled"`
+	PreciseEnabled              bool `json:"openai_sse_recovery_precise_enabled"`
+	LossyEnabled                bool `json:"openai_sse_recovery_lossy_enabled"`
+	NextTurnEnabled             bool `json:"openai_sse_recovery_next_turn_enabled"`
+	CrossThreadEnabled          bool `json:"openai_sse_recovery_cross_thread_enabled"`
+	TTLHours                    int  `json:"openai_sse_recovery_ttl_hours"`
+	RedactedEnabled             bool `json:"openai_sse_recovery_redacted_enabled"`
+	SuspectEnabled              bool `json:"openai_sse_recovery_suspect_enabled"`
+	SuspectTTLMinutes           int  `json:"openai_sse_recovery_suspect_ttl_minutes"`
+	EnhancedOutputEnabled       bool `json:"openai_sse_recovery_enhanced_output_enabled"`
+	AdmissionEnabled            bool `json:"openai_admission_recovery_enabled"`
+	AdmissionSameAccountEnabled bool `json:"openai_admission_recovery_same_account_enabled"`
+	AdmissionFailoverEnabled    bool `json:"openai_admission_recovery_failover_enabled"`
+	AdmissionDelayMS            int  `json:"openai_admission_recovery_delay_ms"`
 }
 
 const (
-	DefaultOpenAISSERecoveryTTLHours = 24
-	MaxOpenAISSERecoveryTTLHours     = 168
+	DefaultOpenAISSERecoveryTTLHours          = 24
+	MaxOpenAISSERecoveryTTLHours              = 168
+	DefaultOpenAISSERecoverySuspectTTLMinutes = 10
+	MaxOpenAISSERecoverySuspectTTLMinutes     = 30
+	DefaultOpenAIAdmissionRecoveryDelayMS     = 500
+	MaxOpenAIAdmissionRecoveryDelayMS         = 3000
 )
 
 func OpenAISSERecoverySettingKeys() []string {
@@ -30,24 +42,46 @@ func OpenAISSERecoverySettingKeys() []string {
 		SettingKeyOpenAISSERecoveryNextTurnEnabled,
 		SettingKeyOpenAISSERecoveryCrossThreadEnabled,
 		SettingKeyOpenAISSERecoveryTTLHours,
+		SettingKeyOpenAISSERecoveryRedactedEnabled,
+		SettingKeyOpenAISSERecoverySuspectEnabled,
+		SettingKeyOpenAISSERecoverySuspectTTLMinutes,
+		SettingKeyOpenAISSERecoveryEnhancedOutputEnabled,
+		SettingKeyOpenAIAdmissionRecoveryEnabled,
+		SettingKeyOpenAIAdmissionRecoverySameAccountEnabled,
+		SettingKeyOpenAIAdmissionRecoveryFailoverEnabled,
+		SettingKeyOpenAIAdmissionRecoveryDelayMS,
 	}
 }
 
 func parseOpenAISSERecoverySettings(values map[string]string) OpenAISSERecoverySettings {
-	// Older installations lack these rows. Only a literal "true" can enable
-	// lossy recovery, and malformed switches fail closed.
+	// Older installations lack these rows. Malformed switches fail closed.
 	defaultOn := func(key string) bool {
 		v, ok := values[key]
 		return !ok || v == "true"
 	}
-	hours, _ := strconv.Atoi(values[SettingKeyOpenAISSERecoveryTTLHours])
+	// An explicit zero delay is valid. Missing or malformed values use the default.
+	readInt := func(key string, minValue, maxValue, fallback int) int {
+		v, err := strconv.Atoi(values[key])
+		if err != nil {
+			return fallback
+		}
+		return boundedIntOrDefault(v, minValue, maxValue, fallback)
+	}
 	return OpenAISSERecoverySettings{
-		Enabled:            defaultOn(SettingKeyOpenAISSERecoveryEnabled),
-		PreciseEnabled:     defaultOn(SettingKeyOpenAISSERecoveryPreciseEnabled),
-		LossyEnabled:       values[SettingKeyOpenAISSERecoveryLossyEnabled] == "true",
-		NextTurnEnabled:    defaultOn(SettingKeyOpenAISSERecoveryNextTurnEnabled),
-		CrossThreadEnabled: defaultOn(SettingKeyOpenAISSERecoveryCrossThreadEnabled),
-		TTLHours:           boundedIntOrDefault(hours, 1, MaxOpenAISSERecoveryTTLHours, DefaultOpenAISSERecoveryTTLHours),
+		Enabled:                     defaultOn(SettingKeyOpenAISSERecoveryEnabled),
+		PreciseEnabled:              defaultOn(SettingKeyOpenAISSERecoveryPreciseEnabled),
+		LossyEnabled:                values[SettingKeyOpenAISSERecoveryLossyEnabled] == "true",
+		NextTurnEnabled:             defaultOn(SettingKeyOpenAISSERecoveryNextTurnEnabled),
+		CrossThreadEnabled:          defaultOn(SettingKeyOpenAISSERecoveryCrossThreadEnabled),
+		TTLHours:                    readInt(SettingKeyOpenAISSERecoveryTTLHours, 1, MaxOpenAISSERecoveryTTLHours, DefaultOpenAISSERecoveryTTLHours),
+		RedactedEnabled:             defaultOn(SettingKeyOpenAISSERecoveryRedactedEnabled),
+		SuspectEnabled:              values[SettingKeyOpenAISSERecoverySuspectEnabled] == "true",
+		SuspectTTLMinutes:           readInt(SettingKeyOpenAISSERecoverySuspectTTLMinutes, 1, MaxOpenAISSERecoverySuspectTTLMinutes, DefaultOpenAISSERecoverySuspectTTLMinutes),
+		EnhancedOutputEnabled:       defaultOn(SettingKeyOpenAISSERecoveryEnhancedOutputEnabled),
+		AdmissionEnabled:            values[SettingKeyOpenAIAdmissionRecoveryEnabled] == "true",
+		AdmissionSameAccountEnabled: defaultOn(SettingKeyOpenAIAdmissionRecoverySameAccountEnabled),
+		AdmissionFailoverEnabled:    defaultOn(SettingKeyOpenAIAdmissionRecoveryFailoverEnabled),
+		AdmissionDelayMS:            readInt(SettingKeyOpenAIAdmissionRecoveryDelayMS, 0, MaxOpenAIAdmissionRecoveryDelayMS, DefaultOpenAIAdmissionRecoveryDelayMS),
 	}
 }
 
@@ -58,6 +92,14 @@ func (p OpenAISSERecoverySettings) writeTo(values map[string]string) {
 	values[SettingKeyOpenAISSERecoveryNextTurnEnabled] = strconv.FormatBool(p.NextTurnEnabled)
 	values[SettingKeyOpenAISSERecoveryCrossThreadEnabled] = strconv.FormatBool(p.CrossThreadEnabled)
 	values[SettingKeyOpenAISSERecoveryTTLHours] = strconv.Itoa(p.TTLHours)
+	values[SettingKeyOpenAISSERecoveryRedactedEnabled] = strconv.FormatBool(p.RedactedEnabled)
+	values[SettingKeyOpenAISSERecoverySuspectEnabled] = strconv.FormatBool(p.SuspectEnabled)
+	values[SettingKeyOpenAISSERecoverySuspectTTLMinutes] = strconv.Itoa(p.SuspectTTLMinutes)
+	values[SettingKeyOpenAISSERecoveryEnhancedOutputEnabled] = strconv.FormatBool(p.EnhancedOutputEnabled)
+	values[SettingKeyOpenAIAdmissionRecoveryEnabled] = strconv.FormatBool(p.AdmissionEnabled)
+	values[SettingKeyOpenAIAdmissionRecoverySameAccountEnabled] = strconv.FormatBool(p.AdmissionSameAccountEnabled)
+	values[SettingKeyOpenAIAdmissionRecoveryFailoverEnabled] = strconv.FormatBool(p.AdmissionFailoverEnabled)
+	values[SettingKeyOpenAIAdmissionRecoveryDelayMS] = strconv.Itoa(p.AdmissionDelayMS)
 }
 
 type cachedOpenAISSERecoverySettings struct {
@@ -86,9 +128,12 @@ func (s *SettingService) GetOpenAISSERecoverySettings(ctx context.Context) OpenA
 			ttl := 5 * time.Second
 			policy := parseOpenAISSERecoverySettings(values)
 			if err != nil {
-				// An unavailable store must not restore disabled options or
-				// continue using a stale opt-in to lossy recovery.
-				policy = OpenAISSERecoverySettings{TTLHours: DefaultOpenAISSERecoveryTTLHours}
+				// An unreadable store must not enable either recovery path.
+				policy = OpenAISSERecoverySettings{
+					TTLHours:          DefaultOpenAISSERecoveryTTLHours,
+					SuspectTTLMinutes: DefaultOpenAISSERecoverySuspectTTLMinutes,
+					AdmissionDelayMS:  DefaultOpenAIAdmissionRecoveryDelayMS,
+				}
 				ttl = time.Second
 			}
 			// Do not overwrite the invalidation marker of a concurrent save.

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -337,6 +338,7 @@ func BeginOpsStreamTurn(c *gin.Context, turn int) {
 	// Rule and attempt state is turn-scoped on a long-lived WS connection.
 	c.Set(OpsSkipPassthroughKey, false)
 	c.Set(OpsUpstreamErrorsKey, []*OpsUpstreamErrorEvent{})
+	setOpenAISSERecoveryDiagnostic(c, nil)
 	c.Set(OpsUpstreamStatusCodeKey, 0)
 	c.Set(OpsUpstreamErrorMessageKey, "")
 	c.Set(OpsUpstreamErrorDetailKey, "")
@@ -588,16 +590,60 @@ const openAISSERecoveryDiagnosticKey = "openai_sse_recovery_diagnostic"
 // retry or a saved rejection is not evidence that the conversation recovered.
 // Never include upstream text, item IDs, ciphertext or digests here.
 type OpenAISSERecoveryDiagnostic struct {
+	Kind             string `json:"kind,omitempty"`
 	Decision         string `json:"decision"`
 	Reason           string `json:"reason,omitempty"`
 	Event            string `json:"event,omitempty"`
+	FirstEvent       string `json:"first_event,omitempty"`
+	CommitEvent      string `json:"commit_event,omitempty"`
+	CommitReason     string `json:"commit_reason,omitempty"`
+	HeartbeatCount   int    `json:"heartbeat_count"`
+	OutputBytes      int    `json:"output_bytes"` // Excludes heartbeats at the decision point.
+	HeadersCommitted bool   `json:"headers_committed"`
 	HeartbeatOnly    bool   `json:"heartbeat_only"`
 	OutputStarted    bool   `json:"output_started"`
 	ExecutionRisk    bool   `json:"execution_risk"`
 	HasUsage         bool   `json:"has_usage"`
 	RetryScheduled   bool   `json:"retry_scheduled"`
+	Locator          string `json:"locator,omitempty"`
+	RecordReason     string `json:"record_reason,omitempty"`
 	NextTurnRecorded bool   `json:"next_turn_recorded"`
 	FilteredItems    int    `json:"filtered_items"`
+	Outcome          string `json:"outcome,omitempty"`
+	Attempts         int    `json:"attempts"` // Physical upstream sends, including the first send.
+}
+
+func openAISSERecoveryOutcome(value string) string {
+	switch value {
+	case "recovered", "failed", "skipped":
+		return value
+	}
+	return ""
+}
+
+func sanitizeOpenAISSERecoveryEvent(value string) string {
+	switch value {
+	case "", "ping", "heartbeat", "pong", "keepalive", "comment", "unknown", "error",
+		"response.created", "response.queued", "response.in_progress", "response.metadata", "response.metadata.delta",
+		"response.failed", "response.incomplete", "response.completed", "response.done", "response.cancelled", "response.canceled",
+		"response.output_item.added", "response.output_item.done", "response.content_part.added", "response.content_part.done",
+		"response.output_text.delta", "response.output_text.done", "response.output_text.annotation.added",
+		"response.refusal.delta", "response.refusal.done", "response.reasoning.delta", "response.reasoning.done",
+		"response.reasoning_text.delta", "response.reasoning_text.done", "response.reasoning_summary_part.added",
+		"response.reasoning_summary_part.done", "response.reasoning_summary_text.delta", "response.reasoning_summary_text.done",
+		"response.function_call_arguments.delta", "response.function_call_arguments.done",
+		"response.custom_tool_call_input.delta", "response.custom_tool_call_input.done",
+		"response.web_search_call.in_progress", "response.web_search_call.searching", "response.web_search_call.completed",
+		"response.file_search_call.in_progress", "response.file_search_call.searching", "response.file_search_call.completed",
+		"response.code_interpreter_call.in_progress", "response.code_interpreter_call.interpreting", "response.code_interpreter_call.completed",
+		"response.code_interpreter_call_code.delta", "response.code_interpreter_call_code.done",
+		"response.image_generation_call.in_progress", "response.image_generation_call.generating",
+		"response.image_generation_call.partial_image", "response.image_generation_call.completed",
+		"response.audio.delta", "response.audio.done", "response.output_audio.delta", "response.output_audio.done",
+		"response.audio_transcript.delta", "response.audio_transcript.done":
+		return value
+	}
+	return "unknown"
 }
 
 func sanitizeOpenAISSERecoveryDiagnostic(d *OpenAISSERecoveryDiagnostic) *OpenAISSERecoveryDiagnostic {
@@ -605,31 +651,96 @@ func sanitizeOpenAISSERecoveryDiagnostic(d *OpenAISSERecoveryDiagnostic) *OpenAI
 		return nil
 	}
 	switch d.Decision {
-	case "disabled", "skipped", "retry_precise", "retry_lossy", "remembered", "filtered", "recovered", "failed":
+	case "disabled", "skipped", "retry_precise", "retry_lossy", "remembered", "filtered", "recovered", "failed",
+		"retry_admission", "failover_admission", "retry_redacted", "filtered_suspect":
 	default:
 		return nil
 	}
 	out := *d
+	if out.Kind != "admission" && out.Kind != "encrypted" {
+		out.Kind = ""
+	}
 	switch out.Reason {
 	case "", "disabled", "output_started", "usage_observed", "execution_risk", "disconnected", "retry_exhausted",
 		"precise_disabled", "lossy_disabled", "protected_history", "ambiguous_history", "unmatched",
 		"invalid_rejection", "unsafe_history", "rejected_reasoning", "matched_item", "history_omitted",
-		"not_eligible", "route_changed", "next_turn", "unknown":
+		"not_eligible", "route_changed", "next_turn", "unknown", "admission_unavailable", "admission_disabled",
+		"unsafe_context", "no_fallback", "shared_budget", "redacted_disabled", "redacted_rejection", "suspect_history", "tool_result":
 	default:
 		out.Reason = "unknown"
 	}
-	if out.Event != "error" && out.Event != "response.failed" {
+	if out.Event != "error" && out.Event != "response.failed" && out.Event != "http" {
 		out.Event = ""
 	}
-	if out.FilteredItems < 0 {
-		out.FilteredItems = 0
+	out.FirstEvent = sanitizeOpenAISSERecoveryEvent(out.FirstEvent)
+	out.CommitEvent = sanitizeOpenAISSERecoveryEvent(out.CommitEvent)
+	switch out.CommitReason {
+	case "", "none", "text", "reasoning", "tool", "media", "unknown_event", "other_output", "headers_only",
+		"writer_committed", "metadata", "heartbeat":
+	default:
+		out.CommitReason = ""
 	}
+	switch out.Locator {
+	case "", "single_reasoning", "item_id", "locator", "ambiguous_history", "invalid_rejection", "no_ciphertext",
+		"unsupported_history", "locator_mismatch", "invalid_input", "provider_pointer", "redacted_single",
+		"redacted_ambiguous", "redacted_disabled", "diagnostic_redacted", "unmatched", "none":
+	default:
+		out.Locator = ""
+	}
+	switch out.RecordReason {
+	case "", "recorded", "not_recorded", "suspect_recorded", "suspect_consumed", "disabled", "protected_history", "no_session",
+		"no_digest", "ambiguous_history", "suspect_disabled", "cache_unavailable", "not_applicable", "unknown":
+	default:
+		out.RecordReason = "unknown"
+	}
+	out.Outcome = openAISSERecoveryOutcome(out.Outcome)
+	out.FilteredItems = max(0, out.FilteredItems)
+	out.HeartbeatCount = max(0, out.HeartbeatCount)
+	out.OutputBytes = max(0, out.OutputBytes)
+	out.Attempts = max(0, out.Attempts)
 	return &out
 }
 
 func setOpenAISSERecoveryDiagnostic(c *gin.Context, d *OpenAISSERecoveryDiagnostic) {
 	if c != nil {
 		c.Set(openAISSERecoveryDiagnosticKey, sanitizeOpenAISSERecoveryDiagnostic(d))
+	}
+}
+
+// finishOpenAISSERecoveryDiagnostics seals pending decisions when the request
+// ends. An in-band HTTP failure may already have snapshotted its own events.
+// Replace both sets by value so earlier readers and completed attempts are
+// unaffected by later account switches or repeated finalization.
+func finishOpenAISSERecoveryDiagnostics(c *gin.Context, outcome string, attempts int) {
+	if c == nil || openAISSERecoveryOutcome(outcome) == "" || GetOpenAIClientTransport(c) == OpenAIClientTransportWS {
+		return
+	}
+	finish := func(events []*OpsUpstreamErrorEvent) []*OpsUpstreamErrorEvent {
+		var updated []*OpsUpstreamErrorEvent
+		for i, ev := range events {
+			if ev == nil || ev.SSERecovery == nil || ev.SSERecovery.Outcome != "" {
+				continue
+			}
+			if updated == nil {
+				updated = slices.Clone(events)
+			}
+			event, diagnostic := *ev, *ev.SSERecovery
+			diagnostic.Outcome, diagnostic.Attempts = outcome, max(0, attempts)
+			event.SSERecovery = &diagnostic
+			updated[i] = &event
+		}
+		return updated
+	}
+	value, _ := c.Get(OpsUpstreamErrorsKey)
+	events, _ := value.([]*OpsUpstreamErrorEvent)
+	if updated := finish(events); updated != nil {
+		c.Set(OpsUpstreamErrorsKey, updated)
+	}
+	if streamErr, ok := GetOpsStreamError(c); ok && !streamErr.RequestScoped && streamErr.Turn == 0 {
+		if updated := finish(streamErr.UpstreamErrors); updated != nil {
+			streamErr.UpstreamErrors = updated
+			c.Set(OpsStreamErrorKey, streamErr)
+		}
 	}
 }
 

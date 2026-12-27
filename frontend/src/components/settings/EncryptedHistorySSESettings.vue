@@ -8,9 +8,12 @@ defineProps<{ userId?: number }>()
 const enabled = defineModel<boolean>({ required: true })
 const precise = defineModel<boolean>('precise', { required: true })
 const lossy = defineModel<boolean>('lossy', { required: true })
+const redacted = defineModel<boolean>('redacted', { required: true })
 const nextTurn = defineModel<boolean>('nextTurn', { required: true })
 const crossThread = defineModel<boolean>('crossThread', { required: true })
 const ttlHours = defineModel<number | ''>('ttlHours', { required: true })
+const suspect = defineModel<boolean>('suspect', { required: true })
+const suspectTtlMinutes = defineModel<number | ''>('suspectTtlMinutes', { required: true })
 const { t } = useI18n()
 const prefix = 'admin.settings.gatewayForwarding.sseRecovery'
 </script>
@@ -64,6 +67,19 @@ const prefix = 'admin.settings.gatewayForwarding.sseRecovery'
       </div>
       <div class="flex items-start justify-between gap-4">
         <div>
+          <label for="openai-sse-recovery-redacted">{{ t(`${prefix}.redacted`) }}</label>
+          <p id="sse-recovery-redacted-hint">{{ t(`${prefix}.redactedHint`) }}</p>
+        </div>
+        <Toggle
+          id="openai-sse-recovery-redacted"
+          v-model="redacted"
+          :disabled="!enabled"
+          aria-describedby="sse-recovery-redacted-hint"
+          data-testid="openai-sse-recovery-redacted-toggle"
+        />
+      </div>
+      <div class="flex items-start justify-between gap-4">
+        <div>
           <label for="openai-sse-recovery-next-turn">{{ t(`${prefix}.nextTurn`) }}</label>
           <p id="sse-recovery-next-turn-hint">{{ t(`${prefix}.nextTurnHint`) }}</p>
         </div>
@@ -89,7 +105,7 @@ const prefix = 'admin.settings.gatewayForwarding.sseRecovery'
         />
       </div>
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
+        <div class="min-w-40 flex-1">
           <label for="openai-sse-recovery-ttl-hours">{{ t(`${prefix}.ttl`) }}</label>
           <p id="sse-recovery-ttl-hint">{{ t(`${prefix}.ttlHint`) }}</p>
         </div>
@@ -102,9 +118,41 @@ const prefix = 'admin.settings.gatewayForwarding.sseRecovery'
           step="1"
           required
           :disabled="!enabled || !nextTurn"
-          class="input max-w-24 disabled:cursor-not-allowed disabled:opacity-50"
+          class="input max-w-20 disabled:cursor-not-allowed disabled:opacity-50 sm:max-w-24"
           aria-describedby="sse-recovery-ttl-hint"
           data-testid="openai-sse-recovery-ttl-hours"
+        />
+      </div>
+      <div class="flex items-start justify-between gap-4">
+        <div>
+          <label for="openai-sse-recovery-suspect">{{ t(`${prefix}.suspect`) }}</label>
+          <p id="sse-recovery-suspect-hint">{{ t(`${prefix}.suspectHint`) }}</p>
+        </div>
+        <Toggle
+          id="openai-sse-recovery-suspect"
+          v-model="suspect"
+          :disabled="!enabled || !nextTurn"
+          aria-describedby="sse-recovery-suspect-hint"
+          data-testid="openai-sse-recovery-suspect-toggle"
+        />
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="min-w-40 flex-1">
+          <label for="openai-sse-recovery-suspect-ttl-minutes">{{ t(`${prefix}.suspectTtl`) }}</label>
+          <p id="sse-recovery-suspect-ttl-hint">{{ t(`${prefix}.suspectTtlHint`) }}</p>
+        </div>
+        <input
+          id="openai-sse-recovery-suspect-ttl-minutes"
+          v-model.number="suspectTtlMinutes"
+          type="number"
+          min="1"
+          max="30"
+          step="1"
+          required
+          :disabled="!enabled || !nextTurn || !suspect"
+          class="input max-w-20 disabled:cursor-not-allowed disabled:opacity-50 sm:max-w-24"
+          aria-describedby="sse-recovery-suspect-ttl-hint"
+          data-testid="openai-sse-recovery-suspect-ttl-minutes"
         />
       </div>
     </div>

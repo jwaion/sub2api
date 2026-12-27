@@ -14,16 +14,28 @@ export interface OpsRequestOptions {
 }
 
 export interface OpsSSERecoveryDiagnostic {
+  /** Older entries only describe encrypted history and omit the new fields. */
+  kind?: 'encrypted' | 'admission'
   decision: string
   reason?: string
-  event?: 'error' | 'response.failed'
+  event?: 'error' | 'response.failed' | 'http'
+  first_event?: string
+  commit_event?: string
+  commit_reason?: string
+  heartbeat_count?: number
+  output_bytes?: number
+  headers_committed?: boolean
   heartbeat_only: boolean
   output_started: boolean
   execution_risk: boolean
   has_usage: boolean
   retry_scheduled: boolean
+  locator?: string
+  record_reason?: string
   next_turn_recorded: boolean
   filtered_items: number
+  outcome?: 'recovered' | 'failed' | 'skipped'
+  attempts?: number
 }
 
 export type OpsUpstreamErrorEvent = {
