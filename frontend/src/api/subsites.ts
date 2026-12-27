@@ -29,6 +29,7 @@ export interface SubsiteGroup {
   group_id: number
   group_name: string
   enabled: boolean
+  self_operated?: boolean
   display_name: string
   purchase_multiplier: number
   sell_multiplier: number

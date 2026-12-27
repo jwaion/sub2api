@@ -380,7 +380,10 @@ func (r *subsiteRepository) RevokeDomain(ctx context.Context, id, user, domain i
 	return subsiteAffected(res, err)
 }
 
-const subsiteGroupsQuery = `SELECT g.id,g.name,(sg.enabled AND sg.distribution_authorized),sg.display_name,sg.purchase_multiplier,sg.sell_multiplier FROM subsite_groups sg JOIN groups g ON g.id=sg.group_id AND g.deleted_at IS NULL WHERE sg.subsite_id=$1 ORDER BY g.id`
+const subsiteGroupsQuery = `SELECT g.id,g.name,(sg.enabled AND sg.distribution_authorized),sg.display_name,
+ COALESCE(g.upstream_subsite_id=sg.subsite_id,FALSE),sg.purchase_multiplier,sg.sell_multiplier
+ FROM subsite_groups sg JOIN groups g ON g.id=sg.group_id AND g.deleted_at IS NULL
+ WHERE sg.subsite_id=$1 ORDER BY g.id`
 
 func (r *subsiteRepository) AdminGroups(ctx context.Context, id int64) ([]service.AdminSubsiteGroup, error) {
 	rows, err := r.db.QueryContext(ctx, subsiteGroupsQuery, id)
@@ -391,7 +394,7 @@ func (r *subsiteRepository) AdminGroups(ctx context.Context, id int64) ([]servic
 	groups := []service.AdminSubsiteGroup{}
 	for rows.Next() {
 		var group service.AdminSubsiteGroup
-		if err := rows.Scan(&group.GroupID, &group.GroupName, &group.Enabled, &group.DisplayName, &group.PurchaseMultiplier, &group.SellMultiplier); err != nil { //nolint:staticcheck // SA1019: legacy prices remain populated read-only for existing admin clients; new pricing derives from group rate + markup.
+		if err := rows.Scan(&group.GroupID, &group.GroupName, &group.Enabled, &group.DisplayName, &group.SelfOperated, &group.PurchaseMultiplier, &group.SellMultiplier); err != nil { //nolint:staticcheck // SA1019: legacy prices remain populated read-only for existing admin clients; new pricing derives from group rate + markup.
 			return nil, err
 		}
 		groups = append(groups, group)

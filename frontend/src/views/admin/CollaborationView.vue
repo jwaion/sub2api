@@ -51,7 +51,8 @@
         <ul class="text-sm">
           <li v-for="g in prices" :key="g.group_id" class="flex flex-wrap justify-between gap-2 border-t py-2">
             <span>{{ g.group_name }}<template v-if="g.display_name"> · {{ g.display_name }}</template></span>
-            <span>{{ t(g.enabled && groups.some(item => item.id === g.group_id && item.enabled) ? 'companySites.granted' : 'companySites.pendingGrant') }}</span>
+            <span v-if="g.self_operated">{{ t('companySites.wallet.self') }}</span>
+            <span v-else>{{ t(g.enabled && groups.some(item => item.id === g.group_id && item.enabled) ? 'companySites.granted' : 'companySites.pendingGrant') }}</span>
           </li>
         </ul>
       </form>

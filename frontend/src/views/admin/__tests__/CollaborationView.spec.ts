@@ -146,6 +146,32 @@ describe('admin collaboration settings', () => {
     expect(wrapper.findAll('form')[3].get('button').attributes('disabled')).toBeDefined()
   })
 
+  it.each(['self', 'resale'])('keeps distribution grants separate from private groups in %s mode', async mode => {
+    data['/admin/subsites'] = [{ id: 7, site_name: 'Local', status: 'active', rebate_mode: mode }]
+    data['/admin/subsites/distribution'] = [
+      { id: 8, name: 'Approved', enabled: true },
+      { id: 9, name: 'Legacy', enabled: true },
+      { id: 10, name: 'Paused', enabled: false }
+    ]
+    data[groupPath] = [
+      { group_id: 8, group_name: 'Approved', enabled: true },
+      { group_id: 9, group_name: 'Legacy', enabled: false },
+      { group_id: 10, group_name: 'Paused', enabled: true },
+      { group_id: 11, group_name: 'Private', display_name: 'Local', enabled: true, self_operated: true },
+      { group_id: 12, group_name: 'site-7-foreign', enabled: true, self_operated: false }
+    ]
+    const wrapper = await render()
+    await wrapper.findAll('button').find(b => b.text() === companySites.pricing)!.trigger('click')
+    await flushPromises()
+    const form = wrapper.findAll('form')[3]
+    expect(form.findAll('li > span:last-child').map(label => label.text())).toEqual([
+      companySites.granted, companySites.pendingGrant, companySites.pendingGrant,
+      companySites.wallet.self, companySites.pendingGrant
+    ])
+    expect(form.findAll('option').map(option => option.attributes('value'))).toEqual(['9'])
+    expect(client.put).not.toHaveBeenCalled()
+  })
+
   it('uses all enabled distribution groups beyond the first 100 and reports a no-op', async () => {
     data['/admin/subsites/distribution'] = Array.from({ length: 101 }, (_, i) => ({
       id: i + 1, name: String(i + 1), enabled: true, rate_multiplier: 1
