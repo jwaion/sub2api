@@ -112,6 +112,12 @@ func openAIClientModelFromContext(ctx context.Context, fallback string) string {
 func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, account *Account, body []byte) (result *OpenAIForwardResult, resultErr error) {
 	APIKeyGroupFailoverFromContext(ctx).beginUpstreamAttempt() // discard prior account's evidence before local checks
 	resetGroupFailoverCompletion(c)                            // including a same-account retry in the same Gin context
+	sourceBody := body
+	budget := openAISSEBudgetFrom(c)
+	reselected := budget.active()
+	if reselected && (budget.exhausted() || budget.done || account.ID == budget.rejectedAccount || !openAINativeRecoveryRequest(ctx, c, account, gjson.GetBytes(body, "stream").Bool())) {
+		return nil, denyOpenAITurn("recovery_budget_exhausted")
+	}
 	if err := account.ValidateInitialProxy(); err != nil {
 		return nil, s.handleOpenAIUpstreamTransportError(ctx, c, account, err, false)
 	}
@@ -218,7 +224,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		if errors.Is(admissionErr, errExcelOAuthRouteUnavailable) {
 			return nil, writeExcelOAuthRouteError(c)
 		}
-		return nil, markOpenAIInitialAdmissionError(admissionErr)
+		return nil, s.initialStreamAdmissionError(ctx, c, account, sourceBody, admissionErr)
 	}
 	account = openAIAccountForModelProtocol(latest, gjson.GetBytes(body, "model").String())
 	body = normalizeQwenRequestEffort(account, body, "", "reasoning.effort")
@@ -229,6 +235,9 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		return nil, err
 	}
 	if openaivideo.File(ctx) != nil {
+		if reselected {
+			return nil, denyOpenAITurn("recovery_transport_changed")
+		}
 		return s.forwardOpenAICodexVideoRead(ctx, c, account, body)
 	}
 	ctx = withOpenAITransportRoute(ctx, "http", "native", "", "")
@@ -343,6 +352,9 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	modelForBPS := gjson.GetBytes(body, "model").String()
 	if err := s.checkControlledRoute(ctx, c, account, modelForBPS); err != nil {
 		return nil, err
+	}
+	if reselected && (!openAINativeRecoveryRequest(ctx, c, account, true) || (account.IsPrismBrowserEnabledForModel(modelForBPS) && s.prismBrowserGloballyEnabled(ctx)) || (account.IsExcelBPSEnabledForModel(modelForBPS) && s.excelBPSGloballyEnabled(ctx))) {
+		return nil, denyOpenAITurn("recovery_transport_changed")
 	}
 	if account.IsSIWCEnabled() {
 		return s.forwardSIWC(ctx, c, account, body, startTime)
@@ -560,7 +572,11 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	if account.IsOpenCodeGo() && IsOpenCodeUnsupportedModel(routingModel) {
 		return nil, writeOpenCodeUnsupportedModelError(c, false, routingModel)
 	}
-	switch s.resolveUpstreamProtocolFor(ctx, account, APIProtocolResponses, routingModel) {
+	protocol := s.resolveUpstreamProtocolFor(ctx, account, APIProtocolResponses, routingModel)
+	if reselected && (protocol == APIProtocolAnthropic || protocol == APIProtocolChatCompletions || passthroughEnabled) {
+		return nil, denyOpenAITurn("recovery_transport_changed")
+	}
+	switch protocol {
 	case APIProtocolAnthropic:
 		// Responses 客户端 × Anthropic 上游：转成 Anthropic 请求走原生端点。不能落到
 		// raw-CC 分支——其 URL 构造会把 anthropic base 当 CC base 用。
@@ -1256,6 +1272,9 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	// Native WS keeps its retry policy. HTTP SSE acceleration may fall back
 	// only after a local pre-send rejection or an eligible handshake failure.
 	if wsDecision.Transport == OpenAIUpstreamTransportResponsesWebsocketV2 {
+		if reselected {
+			return nil, denyOpenAITurn("recovery_transport_changed")
+		}
 		// WS 分支需要结构化 payload 与重连恢复，命中后再触发 full-map decode。
 		wsReqBody, err := ensureReqBody()
 		if err != nil {
@@ -1573,23 +1592,39 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 
 	sseRecovery := s.newSSERecovery(ctx, c, account, body, reqStream)
 	if sseRecovery != nil {
+		if sseRecovery.hasEncrypted || sseRecovery.settings.AdmissionEnabled {
+			sseRecovery.source = sourceBody
+		}
 		defer func() {
-			// A fallback transport error on the replacement request must
-			// not grant a new account/pool/group retry budget.
+			b := sseRecovery.budget
+			if IsOpenAIInitialAdmissionRejection(resultErr) {
+				return
+			}
 			var failover *UpstreamFailoverError
-			if sseRecovery.retried && errors.As(resultErr, &failover) {
+			if errors.As(resultErr, &failover) {
+				if !OpenAIStreamRecoveryStopsFailover(c, failover) {
+					return
+				}
 				failover.NextAccountAction = NextAccountStop
 				failover.RetryableOnSameAccount = false
 			}
-			if sseRecovery.retried || sseRecovery.diagnostic.FilteredItems > 0 {
-				decision := "failed"
+			outcome := "skipped"
+			if b.active() {
+				outcome = "failed"
 				if resultErr == nil && result != nil && !result.ClientDisconnect && OpsStreamCompletedForAccount(c, account.ID) {
-					decision = "recovered"
+					outcome = "recovered"
+					if sseRecovery.diagnostic.FilteredItems > 0 && !sseRecovery.retried {
+						appendOpsUpstreamError(c, OpsUpstreamErrorEvent{AccountID: account.ID, AccountName: account.Name, Platform: account.Platform, Kind: "recovery", Reason: "next_turn", Message: "Previously rejected reasoning history filtered.", SSERecovery: &sseRecovery.diagnostic})
+					}
 				}
-				logger.LegacyPrintf("service.openai_gateway", "openai.sse_recovery account_id=%d outcome=%s decision=%s filtered_items=%d retried=%t", account.ID, decision, sseRecovery.diagnostic.Decision, sseRecovery.diagnostic.FilteredItems, sseRecovery.retried)
+				b.done = true
+				logger.LegacyPrintf("service.openai_gateway", "openai.sse_recovery account_id=%d outcome=%s decision=%s filtered_items=%d retried=%t attempts=%d", account.ID, outcome, sseRecovery.diagnostic.Decision, sseRecovery.diagnostic.FilteredItems, sseRecovery.retried || b.same || b.fallback, b.sent)
 			}
-			setOpenAISSERecoveryDiagnostic(c, nil)
+			if b.active() || sseRecovery.diagnostic.Decision != "" {
+				finishOpenAISSERecoveryDiagnostics(c, outcome, b.sent)
+			}
 		}()
+		defer setOpenAISSERecoveryDiagnostic(c, nil)
 	}
 	httpInvalidEncryptedContentRetryTried := false
 	nativeHTTPAttempts := 0
@@ -1626,6 +1661,10 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		requestView = newOpenAIRequestView(body)
 		reqBody = nil
 		httpInvalidEncryptedContentRetryTried = true
+		if sseRecovery != nil {
+			sseRecovery.budget.encrypted = true
+			APIKeyGroupFailoverFromContext(ctx).Close()
+		}
 		rejectedFieldRetryState.remember(body)
 		if resp.Body != nil {
 			_ = resp.Body.Close()
@@ -1642,9 +1681,15 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		return true, nil
 	}
 	for {
+		if sseRecovery != nil && sseRecovery.budget.active() && sseRecovery.budget.exhausted() {
+			return nil, denyOpenAITurn("recovery_budget_exhausted")
+		}
 		APIKeyGroupFailoverFromContext(ctx).beginUpstreamAttempt()
 		latest, admissionErr := s.admitOpenAITurn(ctx, c, account, extractOpenAICodexTicketModel(body), body)
 		if admissionErr != nil {
+			if nativeHTTPAttempts == 0 && sseRecovery != nil && sseRecovery.settings.AdmissionEnabled && !sseRecovery.budget.active() && sseRecovery.budget.sent == 0 {
+				return nil, s.initialStreamAdmissionError(ctx, c, account, sourceBody, admissionErr)
+			}
 			return nil, admissionErr
 		}
 		account = latest
@@ -1717,6 +1762,14 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			stop := s.startOpenAIHeaderWaitKeepalive(c, reqStream)
 			defer stop()
 			nativeHTTPAttempts++
+			if sseRecovery != nil {
+				if sseRecovery.retried || sseRecovery.diagnostic.FilteredItems > 0 || sseRecovery.budget.encrypted || sseRecovery.budget.same && !sseRecovery.budget.fallback {
+					upstreamReq = pinOpenAISSEPrimaryEgress(upstreamReq)
+				}
+				sseRecovery.budget.sent++
+				sseRecovery.firstEvent, sseRecovery.commitEvent, sseRecovery.commitReason = "", "", ""
+				sseRecovery.heartbeats, sseRecovery.uncertainFrame = 0, false
+			}
 			return s.doOpenAIUpstream(upstreamReq, proxyURL, account)
 		}()
 		SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(upstreamStart).Milliseconds())
@@ -1762,7 +1815,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			// request before the first client byte. The same account is still healthy
 			// (the shared connection died), so replay once on a fresh connection
 			// instead of turning the incident into an account failure / 502.
-			if (sseRecovery == nil || !sseRecovery.retried) && !connectionResetRetryUsed && !OpenAIAgentRecoveryNoReplay(ctx) && !openAIUpstreamRequestMayHaveReachedUpstreamViaPlugin(err) && openAIUpstreamResetRetryAllowed(
+			if (sseRecovery == nil || !sseRecovery.budget.active()) && !connectionResetRetryUsed && !OpenAIAgentRecoveryNoReplay(ctx) && !openAIUpstreamRequestMayHaveReachedUpstreamViaPlugin(err) && openAIUpstreamResetRetryAllowed(
 				c, upstreamReq, ctx, attemptOutputSizeBefore, isOpenAIUpstreamConnectionResetError(err),
 			) {
 				connectionResetRetryUsed = true
@@ -1779,6 +1832,9 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		}
 
 		// Handle error response
+		if sseRecovery != nil {
+			sseRecovery.unexpectedEgress = openAISSEUnexpectedEgress(account, resp)
+		}
 		if resp.StatusCode >= 400 {
 			respBody, errorBodyComplete := s.readUpstreamErrorBodyWithIntegrity(resp)
 			respBody = guardIncompleteWallet403(account, resp.StatusCode, respBody, errorBodyComplete)
@@ -1788,6 +1844,28 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			upstreamMsg := strings.TrimSpace(extractUpstreamErrorMessage(respBody))
 			upstreamMsg = sanitizeUpstreamErrorMessage(upstreamMsg)
 			upstreamCode := extractUpstreamErrorCode(respBody)
+			// Once a heartbeat committed SSE, a later HTTP failure (including
+			// a generic one from another account) must end the existing stream.
+			if sseRecovery != nil && sseRecovery.budget.active() && c.Writer.Written() && OpenAICompactKeepaliveAdjustedWrittenSize(c) < 0 {
+				if _, wrapped := c.Writer.(*openAIHeaderWaitWriter); !wrapped {
+					original := c.Writer
+					c.Writer = &openAIHeaderWaitWriter{ResponseWriter: original, c: c, committed: true}
+					defer func() { c.Writer = original }()
+				}
+			}
+			if sseRecovery != nil && resp.StatusCode == http.StatusServiceUnavailable {
+				if matched, valid := openAISSEAdmissionRejection(respBody, "http"); matched {
+					risk := openAISSEExecutionRisk(respBody, "error")
+					signal := sseRecovery.admission(ctx, s, c, account, body, "http", valid && errorBodyComplete, openAIStreamClientOutputStarted(c, false), risk, openAISSEReportedUsage(respBody), false)
+					if signal != nil {
+						if retryErr := sseRecovery.performAdmission(ctx, c, account, resp, signal); retryErr != nil {
+							return nil, retryErr
+						}
+						continue
+					}
+					return nil, sseRecovery.writeAdmissionFailure(c, account, resp)
+				}
+			}
 			if sseRecovery != nil && sseRecovery.retried {
 				// The SSE replacement is final. A second HTTP 400 may identify a
 				// different invalid item for the next turn, never a third attempt.
@@ -1797,14 +1875,6 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				}
 				sseRecovery.diagnostic.Decision, sseRecovery.diagnostic.Reason = "failed", "retry_exhausted"
 				setOpenAISSERecoveryDiagnostic(c, &sseRecovery.diagnostic)
-				if c.Writer.Written() && OpenAICompactKeepaliveAdjustedWrittenSize(c) < 0 {
-					// A named keepalive can commit HTTP 200 even with no header-wait
-					// timer. Wrap the outer writer so no group writer can eat the
-					// error status before it is translated into one SSE terminal.
-					original := c.Writer
-					c.Writer = &openAIHeaderWaitWriter{ResponseWriter: original, c: c, committed: true}
-					defer func() { c.Writer = original }()
-				}
 				return s.handleErrorResponse(ctx, resp, c, account, body, resolveOpenAIErrorSchedulingModel(billingModel, upstreamModel))
 			}
 			if !isControlledExperiment(ctx) && !openAIAgentRecoveryPreservesHistory(ctx) && !agentTaskRecoveryTried && s.isAgentIdentityAccount(ctx, account) && isAgentIdentityTaskInvalidHTTPResponse(resp.StatusCode, respBody) {
@@ -1818,6 +1888,10 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			respBody = s.redactAgentIdentitySensitiveBody(ctx, account, respBody)
 			resp.Body = io.NopCloser(bytes.NewReader(respBody))
 			if resp.StatusCode == http.StatusBadRequest && isOpenAIInvalidEncryptedContentError(upstreamCode, extractUpstreamErrorMessage(respBody)) {
+				if sseRecovery != nil && sseRecovery.unexpectedEgress {
+					APIKeyGroupFailoverFromContext(ctx).Close()
+					return s.handleErrorResponse(ctx, resp, c, account, body, resolveOpenAIErrorSchedulingModel(billingModel, upstreamModel))
+				}
 				markInvalidEncryptedContentLineage("http", body, respBody)
 				if retry, retryErr := recoverInvalidEncryptedContentHTTP(resp, respBody); retryErr != nil {
 					return nil, retryErr
@@ -1826,6 +1900,10 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				}
 				if next, clean, changed := s.prepareOpenAI400HistoryRecovery(ctx, c, account, body, nativeHTTPAttempts); changed {
 					ctx, body = next, clean
+					if sseRecovery != nil {
+						sseRecovery.budget.encrypted = true
+						APIKeyGroupFailoverFromContext(ctx).Close()
+					}
 					c.Request = c.Request.WithContext(next)
 					requestView, reqBody = newOpenAIRequestView(body), nil
 					rejectedFieldRetryState.remember(body)
@@ -1969,7 +2047,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			streamCtx := ctx
 			if sseRecovery != nil {
 				streamCtx = context.WithValue(ctx, openAIEncryptedContentRecoveryContextKey{}, openAIEncryptedContentRecoveryPolicy{
-					body: body, recovery: sseRecovery, retryAllowed: nativeHTTPAttempts == 1 && !httpInvalidEncryptedContentRetryTried,
+					body: body, recovery: sseRecovery, retryAllowed: !httpInvalidEncryptedContentRetryTried && (nativeHTTPAttempts == 1 || (nativeHTTPAttempts == 2 && sseRecovery.budget.same)),
 				})
 			}
 			streamResult, err := s.handleStreamingResponseWithReasoning(streamCtx, resp, c, account, startTime, originalModel, upstreamModel, reasoningEffortValue)
@@ -1984,6 +2062,13 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				err = nil
 			}
 			if err != nil {
+				var admissionSignal *openAIAdmissionRetrySignal
+				if errors.As(err, &admissionSignal) {
+					if retryErr := sseRecovery.performAdmission(ctx, c, account, resp, admissionSignal); retryErr != nil {
+						return nil, retryErr
+					}
+					continue
+				}
 				var encryptedSignal *openAIEncryptedContentRecoverySignal
 				if errors.As(err, &encryptedSignal) {
 					if next, clean, ok := sseRecovery.prepareRetry(ctx, s, c, account, body, encryptedSignal, nativeHTTPAttempts); ok {
@@ -1999,6 +2084,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 							Kind: "retry", Reason: "invalid_encrypted_content", Message: "Upstream rejected encrypted history before output. Retrying once on the same account.",
 						})
 						resetNativeSearchAttempt(c, account)
+						setOpenAISSERecoveryDiagnostic(c, nil)
 						continue
 					}
 					// Cancellation can revoke recovery after the scanner's signal.
@@ -2036,7 +2122,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				// the same account; the reset is a transport incident, not an account
 				// failure, so no failover/health bookkeeping is involved.
 				var resetFailoverErr *UpstreamFailoverError
-				if !connectionResetRetryUsed && !OpenAIAgentRecoveryNoReplay(ctx) && errors.As(err, &resetFailoverErr) && openAIUpstreamResetRetryAllowed(
+				if (sseRecovery == nil || !sseRecovery.budget.active()) && !connectionResetRetryUsed && !OpenAIAgentRecoveryNoReplay(ctx) && errors.As(err, &resetFailoverErr) && openAIUpstreamResetRetryAllowed(
 					c, upstreamReq, ctx, attemptOutputSizeBefore, resetFailoverErr.ConnectionResetBeforeOutput,
 				) {
 					connectionResetRetryUsed = true

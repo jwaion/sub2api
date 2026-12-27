@@ -61,6 +61,8 @@ type openAISSEJSONDocumentScanner struct {
 	current string
 
 	// Diagnostic state only: emitted lines and the repair queue are unchanged.
+	// Repaired delimiters prove no authoritative rejection boundary.
+	repaired        bool
 	timingEventType string
 	timingData      []byte
 	timingDiscard   bool
@@ -164,6 +166,7 @@ func (s *openAISSEJSONDocumentScanner) Scan() (ok bool) {
 		return true
 	}
 
+	s.repaired = true
 	expanded := make([]string, 0, len(documents)*3)
 	for i, document := range documents {
 		if i > 0 {

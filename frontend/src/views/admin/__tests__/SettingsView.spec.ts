@@ -1348,11 +1348,8 @@ describe("admin SettingsView payment visible method controls", () => {
     expect(tabBar.querySelector("[style]")).toBeNull();
     expect(tabBar.querySelector(".absolute")).toBeNull();
 
-    await tabBadge("gateway").trigger("click");
-    await flushPromises();
-
-    // Each of the eight gateway notices occupies its own place in tab flow.
-    for (let remaining = 7; remaining > 0; remaining--) {
+    // Each gateway notice occupies its own place in tab flow.
+    for (let remaining = 9; remaining > 0; remaining--) {
       expect(tabBadge("gateway").exists()).toBe(true);
       await tabBadge("gateway").trigger("click");
       await flushPromises();
@@ -3545,6 +3542,8 @@ describe("admin SettingsView payment visible method controls", () => {
     [NEW_FEATURE_NOTICES.openai409OmitEncryptedHistory, 1],
     [NEW_FEATURE_NOTICES.openaiSameUserContinuation, 0],
     [NEW_FEATURE_NOTICES.openaiSameUserContinuation, 1],
+    [NEW_FEATURE_NOTICES.openaiAdmissionRecovery, 0],
+    [NEW_FEATURE_NOTICES.openaiAdmissionRecovery, 1],
   ] as const)("persists %s dismissal from entry %s without dismissing other features", async (notice, index) => {
     const old = notice === NEW_FEATURE_NOTICES.openaiSameUserContinuation
       ? NEW_FEATURE_NOTICES.openai409OmitEncryptedHistory
@@ -3750,6 +3749,140 @@ describe("admin SettingsView payment visible method controls", () => {
       openai_sse_recovery_cross_thread_enabled: true,
     });
     expect(payload).not.toHaveProperty("openai_sse_recovery_ttl_hours");
+  });
+
+  it("keeps admission and encrypted recovery independent and saves only changed preferences", async () => {
+    const wrapper = mountView();
+    await flushPromises();
+    await openGatewayTab(wrapper);
+    const field = (name: string) => wrapper.get<HTMLInputElement>(`#openai-${name}`);
+    const encrypted = field("sse-recovery");
+    const redacted = field("sse-recovery-redacted");
+    const next = field("sse-recovery-next-turn");
+    const suspect = field("sse-recovery-suspect");
+    const ttl = field("sse-recovery-suspect-ttl-minutes");
+    const admission = field("admission-recovery");
+    const same = field("admission-recovery-same-account");
+    const failover = field("admission-recovery-failover");
+    const delay = field("admission-recovery-delay-ms");
+    const enhanced = field("sse-recovery-enhanced-output");
+    const save = async () => {
+      updateSettings.mockClear();
+      await wrapper.find("form").trigger("submit.prevent");
+      await flushPromises();
+      expect(updateSettings).toHaveBeenCalledTimes(1);
+      return Object.fromEntries(Object.entries(updateSettings.mock.calls[0]![0])
+        .filter(([key]) => /^openai_(sse|admission)_recovery_/.test(key)));
+    };
+
+    expect(redacted.element.checked).toBe(true);
+    expect(suspect.element.checked).toBe(false);
+    expect(suspect.element.disabled).toBe(false);
+    expect(ttl.element.value).toBe("10");
+    expect(ttl.element.disabled).toBe(true);
+    expect(admission.element.checked).toBe(false);
+    expect(same.element.checked).toBe(true);
+    expect(failover.element.checked).toBe(true);
+    expect(delay.element.value).toBe("500");
+    for (const child of [same, failover, delay]) expect(child.element.disabled).toBe(true);
+    expect(enhanced.element.checked).toBe(true);
+    expect(enhanced.element.disabled).toBe(false);
+    expect(await save()).toEqual({});
+
+    await suspect.setValue(true);
+    expect(ttl.element.disabled).toBe(false);
+    await ttl.setValue("30");
+    await next.setValue(false);
+    expect(suspect.element.disabled).toBe(true);
+    expect(ttl.element.disabled).toBe(true);
+    expect(redacted.element.disabled).toBe(false);
+    await next.setValue(true);
+    expect(suspect.element.checked).toBe(true);
+    await redacted.setValue(false);
+    expect(await save()).toEqual({
+      openai_sse_recovery_redacted_enabled: false,
+      openai_sse_recovery_suspect_enabled: true,
+      openai_sse_recovery_suspect_ttl_minutes: 30,
+    });
+
+    await encrypted.setValue(false);
+    for (const child of [redacted, suspect, ttl, enhanced]) expect(child.element.disabled).toBe(true);
+    await admission.setValue(true);
+    for (const child of [same, failover, delay, enhanced]) expect(child.element.disabled).toBe(false);
+    await delay.setValue("3000");
+    await failover.setValue(false);
+    await enhanced.setValue(false);
+    expect(await save()).toEqual({
+      openai_sse_recovery_enabled: false,
+      openai_admission_recovery_enabled: true,
+      openai_admission_recovery_delay_ms: 3000,
+      openai_admission_recovery_failover_enabled: false,
+      openai_sse_recovery_enhanced_output_enabled: false,
+    });
+    await delay.setValue("0");
+    expect(await save()).toEqual({ openai_admission_recovery_delay_ms: 0 });
+    await same.setValue(false);
+    expect(delay.element.disabled).toBe(true);
+    expect(failover.element.disabled).toBe(false);
+    expect(await save()).toEqual({ openai_admission_recovery_same_account_enabled: false });
+    await admission.setValue(false);
+    await encrypted.setValue(true);
+    expect(await save()).toEqual({
+      openai_admission_recovery_enabled: false,
+      openai_sse_recovery_enabled: true,
+    });
+    expect(ttl.element.value).toBe("30");
+    expect(suspect.element.checked).toBe(true);
+    expect(enhanced.element.checked).toBe(false);
+    await admission.setValue(true);
+    expect(same.element.checked).toBe(false);
+    expect(failover.element.checked).toBe(false);
+    await same.setValue(true);
+    expect(delay.element.disabled).toBe(false);
+    expect(delay.element.value).toBe("0");
+  });
+
+  it("validates active recovery limits and restores saved limits when disabling a policy", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      openai_sse_recovery_suspect_enabled: true,
+      openai_sse_recovery_suspect_ttl_minutes: 1,
+      openai_admission_recovery_enabled: true,
+      openai_admission_recovery_delay_ms: 0,
+    });
+    const wrapper = mountView();
+    await flushPromises();
+    await openGatewayTab(wrapper);
+    const ttl = wrapper.get<HTMLInputElement>("#openai-sse-recovery-suspect-ttl-minutes");
+    const delay = wrapper.get<HTMLInputElement>("#openai-admission-recovery-delay-ms");
+    expect(ttl.element.value).toBe("1");
+    expect(delay.element.value).toBe("0");
+    for (const [field, toggle, invalid, error] of [
+      [ttl, "#openai-sse-recovery-suspect", ["", "0", "31", "1.5"], "sseRecovery.suspectTtlInvalid"],
+      [delay, "#openai-admission-recovery-same-account", ["", "-1", "3001", "0.5"], "admissionRecovery.delayInvalid"],
+    ] as const) {
+      expect(field.element.disabled).toBe(false);
+      for (const value of invalid) {
+        await field.setValue(value);
+        showError.mockClear();
+        await wrapper.find("form").trigger("submit.prevent");
+        await flushPromises();
+        expect(showError).toHaveBeenCalledWith(`admin.settings.gatewayForwarding.${error}`);
+        expect(updateSettings).not.toHaveBeenCalled();
+      }
+      await wrapper.get(toggle).setValue(false);
+    }
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(ttl.element.value).toBe("1");
+    expect(delay.element.value).toBe("0");
+    const payload = updateSettings.mock.calls.at(-1)?.[0];
+    expect(payload).toMatchObject({
+      openai_sse_recovery_suspect_enabled: false,
+      openai_admission_recovery_same_account_enabled: false,
+    });
+    expect(payload).not.toHaveProperty("openai_sse_recovery_suspect_ttl_minutes");
+    expect(payload).not.toHaveProperty("openai_admission_recovery_delay_ms");
   });
 
   it("loads and saves the OpenAI Responses first-token metric mode", async () => {

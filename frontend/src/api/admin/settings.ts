@@ -707,6 +707,14 @@ export interface SystemSettings {
   openai_sse_recovery_next_turn_enabled: boolean;
   openai_sse_recovery_cross_thread_enabled: boolean;
   openai_sse_recovery_ttl_hours: number;
+  openai_sse_recovery_redacted_enabled: boolean;
+  openai_sse_recovery_suspect_enabled: boolean;
+  openai_sse_recovery_suspect_ttl_minutes: number;
+  openai_admission_recovery_enabled: boolean;
+  openai_admission_recovery_same_account_enabled: boolean;
+  openai_admission_recovery_failover_enabled: boolean;
+  openai_admission_recovery_delay_ms: number;
+  openai_sse_recovery_enhanced_output_enabled: boolean;
 
   // Per-platform account auto-pause thresholds (100 = disabled)
   account_scheduling_thresholds: AccountSchedulingThresholdsMap;
@@ -1134,6 +1142,14 @@ export interface UpdateSettingsRequest {
   openai_sse_recovery_next_turn_enabled?: boolean;
   openai_sse_recovery_cross_thread_enabled?: boolean;
   openai_sse_recovery_ttl_hours?: number;
+  openai_sse_recovery_redacted_enabled?: boolean;
+  openai_sse_recovery_suspect_enabled?: boolean;
+  openai_sse_recovery_suspect_ttl_minutes?: number;
+  openai_admission_recovery_enabled?: boolean;
+  openai_admission_recovery_same_account_enabled?: boolean;
+  openai_admission_recovery_failover_enabled?: boolean;
+  openai_admission_recovery_delay_ms?: number;
+  openai_sse_recovery_enhanced_output_enabled?: boolean;
   account_scheduling_thresholds?: AccountSchedulingThresholdsMap;
   enable_identity_patch?: boolean;
   identity_patch_prompt?: string;

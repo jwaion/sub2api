@@ -197,6 +197,14 @@ func (s *OpenAIGatewayService) doOpenAIProxyAttempt(req *http.Request, account *
 // that HTTP never received a connection before another egress may be tried.
 // A response (including its later stream failures) always ends this loop.
 func (s *OpenAIGatewayService) doUpstreamWithProxyFallback(ctx context.Context, req *http.Request, account *Account, primaryProxyURL string) (*http.Response, error) {
+	// A recovery tied to the primary route may neither select a backup up
+	// front nor change egress after a pre-connect failure.
+	pinned := req != nil && req.Context().Value(openAISSEPrimaryEgressKey{}) == true &&
+		account.IsOpenAI() && !account.OpenAIRequestProxyEnabled() && !isControlledExperiment(ctx) &&
+		!s.codexTicketPinsEgress(req, account) && !s.IsOpenAIOAuthRoutedToPlugin(account)
+	if pinned && !s.openAISSEPrimaryEgressAvailable(account, primaryProxyURL) {
+		return nil, denyOpenAITurn("recovery_egress_unavailable")
+	}
 	if account.RequiresFixedEgress() {
 		if err := account.ValidateInitialProxy(); err != nil {
 			return nil, err
@@ -213,7 +221,7 @@ func (s *OpenAIGatewayService) doUpstreamWithProxyFallback(ctx context.Context, 
 		primary.proxyID = account.Proxy.ID
 		primary.proxyName = account.Proxy.Name
 	}
-	if account.OpenAIRequestProxyEnabled() || isControlledExperiment(ctx) || s.codexTicketPinsEgress(req, account) || account.Proxy == nil || primaryProxyURL == "" ||
+	if pinned || account.OpenAIRequestProxyEnabled() || isControlledExperiment(ctx) || s.codexTicketPinsEgress(req, account) || account.Proxy == nil || primaryProxyURL == "" ||
 		primaryProxyURL != account.Proxy.URL() ||
 		(account.Proxy.FallbackMode != FallbackModeDirect && account.Proxy.FallbackMode != FallbackModeProxy) {
 		return s.doOpenAIProxyAttempt(req, account, primary)

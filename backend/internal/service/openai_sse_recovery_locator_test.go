@@ -188,3 +188,162 @@ func TestOpenAISSEEligibleCachedDigests(t *testing.T) {
 	}
 	require.Empty(t, openAISSEEligibleCachedDigests([]byte(`{"previous_response_id":"resp_1","input":[`+rejected+`]}`), cached))
 }
+
+const sseLocatorRedactedEvent = `{"type":"response.failed","response":{"status":"failed","error":{"type":"invalid_request_error","code":"invalid_encrypted_content","message":"Upstream encrypted content error (details redacted)"}}}`
+
+func TestLocateOpenAISSERejectionRedactedPolicy(t *testing.T) {
+	const old = `{"type":"reasoning","id":"rs_123","encrypted_content":"old-reasoning"}`
+	const task = `{"type":"input_text","text":"continue"}`
+	body := []byte(`{"store":false,"input":[` + old + "," + task + `]}`)
+	for _, event := range []string{
+		sseLocatorRedactedEvent,
+		strings.Replace(sseLocatorRedactedEvent, "invalid_request_error", "invalid_encrypted_content", 1),
+		`{"sequence_number":17,"type":"response.failed","status_code":400,"response":{"object":"response","id":"resp_1","model":"gpt-5.1","created_at":1234567890,"status":"failed","output":[],"error":{"type":"invalid_request_error","code":"invalid_encrypted_content","status":400,"status_code":"400","upstream_code":"invalid_encrypted_content","upstream_request_id":"ef97358f-3893-42de-86c2-fa68ec524135","param":null,"message":"Upstream encrypted content error (details redacted)"}}}`,
+	} {
+		digest, share, reason := locateOpenAISSERejectionWithPolicy(body, []byte(event), true)
+		require.Equal(t, "redacted_single", reason)
+		require.Equal(t, openAIEncryptedContentDigest("old-reasoning"), digest)
+		require.False(t, share)
+		digest, share, reason = locateOpenAISSERejectionWithPolicy(body, []byte(event), false)
+		require.Equal(t, "redacted_disabled", reason)
+		require.Empty(t, digest)
+		require.False(t, share)
+		digest, share, reason = locateOpenAISSERejection(body, []byte(event))
+		require.Equal(t, "invalid_rejection", reason)
+		require.Empty(t, digest)
+		require.False(t, share)
+	}
+	many := []byte(`{"input":[` + old + `,{"type":"reasoning","encrypted_content":"other"},` + task + `]}`)
+	digest, share, reason := locateOpenAISSERejectionWithPolicy(many, []byte(sseLocatorRedactedEvent), true)
+	require.Equal(t, "redacted_ambiguous", reason)
+	require.Empty(t, digest)
+	require.False(t, share)
+
+	// A stateless wire payload loses rs_* IDs. Do not use the single
+	// remaining ciphertext as a fallback for a targeted rejection.
+	normalized, changed, err := normalizeOpenAIAPIKeyStoreFalseReasoningReplay(body, false)
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.False(t, gjson.GetBytes(normalized, "input.0.id").Exists())
+	targeted := []byte(strings.Replace(sseLocatorRedactedEvent, openAIEncryptedErrorRedacted, "The encrypted content for item rs_123 could not be verified.", 1))
+	for _, enabled := range []bool{false, true} {
+		digest, share, reason = locateOpenAISSERejectionWithPolicy(body, targeted, enabled)
+		require.Equal(t, "item_id", reason)
+		require.Equal(t, openAIEncryptedContentDigest("old-reasoning"), digest)
+		require.True(t, share)
+		digest, share, reason = locateOpenAISSERejectionWithPolicy(normalized, targeted, enabled)
+		require.Equal(t, "locator_mismatch", reason)
+		require.Empty(t, digest)
+		require.False(t, share)
+	}
+}
+
+func TestLocateOpenAISSERejectionRedactedConflicts(t *testing.T) {
+	body := []byte(`{"input":[{"type":"reasoning","id":"rs_old","encrypted_content":"old"},{"role":"user","content":"task"}]}`)
+	replace := func(find, replacement string) string {
+		t.Helper()
+		require.Contains(t, sseLocatorRedactedEvent, find)
+		return strings.Replace(sseLocatorRedactedEvent, find, replacement, 1)
+	}
+	for name, event := range map[string]string{
+		"bare error":             replace("response.failed", "error"),
+		"missing type":           replace(`"type":"response.failed",`, ""),
+		"missing status":         replace(`"status":"failed",`, ""),
+		"completed":              replace(`"status":"failed"`, `"status":"completed"`),
+		"missing error type":     replace(`"type":"invalid_request_error",`, ""),
+		"wrong error type":       replace("invalid_request_error", "error"),
+		"alternate code":         replace("invalid_encrypted_content", "thinking_signature_invalid"),
+		"marker suffix":          replace("redacted)", "redacted) extra"),
+		"marker case":            replace("Upstream", "UPSTREAM"),
+		"duplicate key":          replace(`"code":`, `"co\u0064e":"server_error","code":`),
+		"unexpected content":     sseLocatorRedactedEvent + "{}",
+		"extra error":            replace(`"response":`, `"error":{"code":"server_error"},"response":`),
+		"outer code":             replace(`"response":`, `"code":"invalid_encrypted_content","response":`),
+		"response message":       replace(`"error":`, `"message":"tool failed","error":`),
+		"inner error":            replace(`"code":`, `"error":{"status":429},"code":`),
+		"named item":             replace(`"code":`, `"item_id":"rs_other","code":`),
+		"item as response":       replace(`"error":`, `"id":"rs_other","error":`),
+		"conflicting object":     replace(`"error":`, `"object":"response.error","error":`),
+		"malformed relay id":     replace(`"code":`, `"upstream_request_id":{"code":"server_error"},"code":`),
+		"conflicting target":     replace(`"error":`, `"param":"input[0].output","error":`),
+		"outer status":           replace(`"response":`, `"status":"failed","response":`),
+		"outer status code":      replace(`"response":`, `"status_code":500,"response":`),
+		"response status code":   replace(`"error":`, `"status_code":401,"error":`),
+		"inner status mismatch":  replace(`"code":`, `"status":400,"status_code":429,"code":`),
+		"inner status null":      replace(`"code":`, `"status":null,"code":`),
+		"inner status format":    replace(`"code":`, `"status":400.5,"code":`),
+		"outer upstream code":    replace(`"response":`, `"upstream_code":"rate_limit","response":`),
+		"response upstream code": replace(`"error":`, `"upstream_code":"server_error","error":`),
+		"inner upstream code":    replace(`"code":`, `"upstream_code":"invalid_request_error","code":`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			digest, share, reason := locateOpenAISSERejectionWithPolicy(body, []byte(event), true)
+			require.Equal(t, "invalid_rejection", reason)
+			require.Empty(t, digest)
+			require.False(t, share)
+		})
+	}
+}
+
+func TestLocateOpenAISSERejectionExplicitTarget(t *testing.T) {
+	body := []byte(`{"input":[{"type":"reasoning","id":"rs_old","encrypted_content":"old"},{"role":"user","content":"task"}]}`)
+	const diagnostic = `"message":"The encrypted content for item rs_old could not be verified."`
+	explicit := `{"type":"response.failed","response":{"status":"failed","target_item_id":"rs_old","error":{"item_id":"rs_old","code":"invalid_encrypted_content","upstream_code":"invalid_encrypted_content",` + diagnostic + `}}}`
+	digest, shared, reason := locateOpenAISSERejection(body, []byte(explicit))
+	require.Equal(t, "item_id", reason)
+	require.Equal(t, openAIEncryptedContentDigest("old"), digest)
+	require.True(t, shared)
+	for name, event := range map[string]string{
+		"error id":        strings.Replace(explicit, `"item_id":"rs_old"`, `"item_id":"rs_bad"`, 1),
+		"response target": strings.Replace(explicit, `"target_item_id":"rs_old"`, `"target_item_id":"rs_bad"`, 1),
+		"outer target":    strings.Replace(explicit, `"response":`, `"target_item_id":"rs_bad","response":`, 1),
+		"generic id":      strings.Replace(explicit, diagnostic, `"message":"rejected"`, 1),
+		"upstream code":   strings.Replace(explicit, `"upstream_code":"invalid_encrypted_content"`, `"upstream_code":"rate_limit"`, 1),
+		"outer code":      strings.Replace(explicit, `"response":`, `"upstream_code":"server_error","response":`, 1),
+		"wrapped target":  `{"type":"error","error":{"type":"invalid_request_error","item_id":"rs_other","message":"{\"error\":{\"code\":\"invalid_encrypted_content\"}}"}}`,
+		"wrapped code":    `{"type":"error","error":{"type":"invalid_request_error","message":"{\"upstream_code\":\"rate_limit\",\"error\":{\"code\":\"invalid_encrypted_content\"}}"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.True(t, json.Valid([]byte(event)))
+			digest, shared, reason := locateOpenAISSERejection(body, []byte(event))
+			require.Empty(t, digest)
+			require.False(t, shared)
+			require.Equal(t, "invalid_rejection", reason)
+		})
+	}
+}
+
+func TestOpenAISSERecoveryConflictingRejections(t *testing.T) {
+	body := []byte(`{"input":[{"type":"reasoning","id":"rs_one","encrypted_content":"AAAA-one-1111"},{"type":"reasoning","id":"rs_two","encrypted_content":"BBBB-two-2222"},{"role":"user","content":"task"}]}`)
+	const generic = `{"type":"error","error":{"code":"invalid_encrypted_content","message":"Encrypted reasoning rejected"}}`
+	const one = "The encrypted content for item rs_one could not be verified."
+	const two = "The encrypted content for item rs_two could not be verified."
+	const admission = `{"type":"admission_unavailable","code":"upstream_http_503","message":"Account eligibility changed; please retry with complete context"}`
+	const admissionBare = `{"type":"error","error":` + admission + `}`
+	const admissionFailed = `{"type":"response.failed","response":{"status":"failed","error":` + admission + `}}`
+	bare := strings.Replace(generic, "Encrypted reasoning rejected", one, 1)
+	failed := strings.Replace(sseLocatorRedactedEvent, openAIEncryptedErrorRedacted, one, 1)
+	for _, tc := range []struct {
+		name, first, final string
+		conflict           bool
+	}{
+		{"missing provisional", "", failed, false},
+		{"generic then precise", generic, failed, false},
+		{"bare redaction then precise", strings.Replace(generic, "Encrypted reasoning rejected", openAIEncryptedErrorRedacted, 1), failed, false},
+		{"same target", bare, failed, false},
+		{"same target via prefix", bare, strings.Replace(failed, one, "The encrypted content AAAA...1111 could not be verified. Reason: Encrypted content could not be decrypted or parsed.", 1), false},
+		{"contradictory target", bare, strings.Replace(failed, one, two, 1), true},
+		{"precise then ambiguous", bare, sseLocatorRedactedEvent, true},
+		{"missing item then redacted", strings.Replace(bare, "rs_one", "rs_unknown", 1), sseLocatorRedactedEvent, true},
+		{"binding mismatch", strings.Replace(bare, one, one+" Reason: Encrypted content item_id did not match the target item id.", 1), sseLocatorRedactedEvent, true},
+		{"explicit target then generic", strings.Replace(generic, `"error":`, `"item_id":"rs_other","error":`, 1), encryptedSSERetryFailure, true},
+		{"admission then encrypted", admissionBare, failed, true},
+		{"encrypted then admission", bare, admissionFailed, true},
+		{"matching admissions", admissionBare, admissionFailed, false},
+		{"contradictory admission", strings.Replace(admissionBare, "upstream_http_503", "upstream_http_401", 1), admissionFailed, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.conflict, openAISSEConflictingRejections(body, []byte(tc.first), []byte(tc.final)))
+		})
+	}
+}

@@ -752,6 +752,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	// 局部兜底：确保该 handler 内部任何 panic 都不会击穿到进程级。
 	streamStarted := false
 	defer h.recoverResponsesPanic(c, &streamStarted)
+	defer service.FinishOpenAIStreamRecovery(c)
 	compactStartedAt := time.Now()
 	defer h.logOpenAIRemoteCompactOutcome(c, compactStartedAt)
 	setOpenAIClientTransportHTTP(c)
@@ -1275,6 +1276,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		return requestPayloadHashValue
 	}
 
+	reevaluateSticky := reqStream && previousResponseID == "" && sessionHash != "" && h.gatewayService.RecheckOpenAIAdmissionPreference(c.Request.Context(), c, body)
 	for {
 		// Streaming Forward intentionally detaches the upstream request so usage can
 		// be drained after a disconnect. Re-check the client context before every
@@ -1288,11 +1290,16 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		// capability this route requires at send time, not by the abstract
 		// scheduler capability above.
 		selectionCtx, _ := compositePoolSelectionRetryContext(c.Request.Context(), poolDenials)
+		selectionSession := sessionHash
+		if reevaluateSticky {
+			selectionSession = ""
+			reevaluateSticky = false
+		}
 		selection, scheduleDecision, err := h.gatewayService.SelectAccountWithSchedulerForCapability(
 			service.WithOpenAIConnectionCapabilityForRequest(selectionCtx, c),
 			apiKey.GroupID,
 			previousResponseID,
-			sessionHash,
+			selectionSession,
 			forwardModel,
 			failedAccountIDs,
 			requiredTransport,
@@ -1862,6 +1869,10 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 					// 但重试耗尽时仍须按已提交的 SSE 响应返回流内错误。
 					if c.Writer.Written() {
 						streamStarted = true
+					}
+					if service.OpenAIStreamRecoveryStopsFailover(c, failoverErr) {
+						h.handleFailoverExhausted(c, failoverErr, streamStarted)
+						return
 					}
 					if failoverErr.ShouldReportAccountScheduleFailure() {
 						h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, forwardModel, requireCompact, nil), false, nil, err)

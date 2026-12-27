@@ -119,10 +119,11 @@ type SubsiteGroup struct {
 	MarkupOverride     *float64 `json:"markup_override"`
 }
 type AdminSubsiteGroup struct {
-	GroupID     int64  `json:"group_id"`
-	GroupName   string `json:"group_name"`
-	Enabled     bool   `json:"enabled"`
-	DisplayName string `json:"display_name"`
+	GroupID      int64  `json:"group_id"`
+	GroupName    string `json:"group_name"`
+	Enabled      bool   `json:"enabled"`
+	DisplayName  string `json:"display_name"`
+	SelfOperated bool   `json:"self_operated"`
 	// Deprecated: legacy prices are read-only for existing admin clients.
 	PurchaseMultiplier *float64 `json:"purchase_multiplier"`
 	SellMultiplier     *float64 `json:"sell_multiplier"`

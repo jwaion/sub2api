@@ -60,6 +60,30 @@ func diffSettings(before *service.SystemSettings, after *service.SystemSettings,
 	if before.OpenAISSERecovery.TTLHours != after.OpenAISSERecovery.TTLHours {
 		changed = append(changed, service.SettingKeyOpenAISSERecoveryTTLHours)
 	}
+	if before.OpenAISSERecovery.RedactedEnabled != after.OpenAISSERecovery.RedactedEnabled {
+		changed = append(changed, service.SettingKeyOpenAISSERecoveryRedactedEnabled)
+	}
+	if before.OpenAISSERecovery.SuspectEnabled != after.OpenAISSERecovery.SuspectEnabled {
+		changed = append(changed, service.SettingKeyOpenAISSERecoverySuspectEnabled)
+	}
+	if before.OpenAISSERecovery.SuspectTTLMinutes != after.OpenAISSERecovery.SuspectTTLMinutes {
+		changed = append(changed, service.SettingKeyOpenAISSERecoverySuspectTTLMinutes)
+	}
+	if before.OpenAISSERecovery.EnhancedOutputEnabled != after.OpenAISSERecovery.EnhancedOutputEnabled {
+		changed = append(changed, service.SettingKeyOpenAISSERecoveryEnhancedOutputEnabled)
+	}
+	if before.OpenAISSERecovery.AdmissionEnabled != after.OpenAISSERecovery.AdmissionEnabled {
+		changed = append(changed, service.SettingKeyOpenAIAdmissionRecoveryEnabled)
+	}
+	if before.OpenAISSERecovery.AdmissionSameAccountEnabled != after.OpenAISSERecovery.AdmissionSameAccountEnabled {
+		changed = append(changed, service.SettingKeyOpenAIAdmissionRecoverySameAccountEnabled)
+	}
+	if before.OpenAISSERecovery.AdmissionFailoverEnabled != after.OpenAISSERecovery.AdmissionFailoverEnabled {
+		changed = append(changed, service.SettingKeyOpenAIAdmissionRecoveryFailoverEnabled)
+	}
+	if before.OpenAISSERecovery.AdmissionDelayMS != after.OpenAISSERecovery.AdmissionDelayMS {
+		changed = append(changed, service.SettingKeyOpenAIAdmissionRecoveryDelayMS)
+	}
 	if before.RequestCaptureEnabled != after.RequestCaptureEnabled {
 		changed = append(changed, "request_capture_enabled")
 	}

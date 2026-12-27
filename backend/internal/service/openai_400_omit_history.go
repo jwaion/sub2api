@@ -44,7 +44,7 @@ func (s *OpenAIGatewayService) prepareOpenAIHistoryRecovery(ctx context.Context,
 		(c.Request != nil && c.Request.Context().Err() != nil) || openAIStreamClientOutputStarted(c, false) {
 		return refuse("canceled_or_output_started")
 	}
-	if d.Applied || attempts >= 3 || (sse && attempts != 1) {
+	if d.Applied || attempts >= 3 || (sse && !openAISSEBudgetFrom(c).canRepairHistory(attempts)) {
 		return refuse("retry_exhausted")
 	}
 	if s.openAILegacyCompatibility() {

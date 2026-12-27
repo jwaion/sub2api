@@ -29,9 +29,20 @@ vi.mock('@/composables/useClipboard', () => ({
 
 vi.mock('vue-i18n', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue-i18n')>()
+  const zh = (await import('@/i18n/locales/zh/admin/ops')).default.ops.errorDetail.sseRecovery
+  const en = (await import('@/i18n/locales/en/admin/ops')).default.ops.errorDetail.sseRecovery
   return {
     ...actual,
-    useI18n: () => ({ t: (key: string) => key, te: (key: string) => !key.endsWith('.not_recognized') })
+    useI18n: () => ({
+      t: (key: string) => key,
+      te: (key: string) => {
+        const [, group, value] = key.match(/^admin\.ops\.errorDetail\.sseRecovery\.(\w+)\.(\w+)$/) ?? []
+        return [zh, en].every(locale => {
+          const labels = locale[group as keyof typeof locale]
+          return typeof labels === 'object' && Object.prototype.hasOwnProperty.call(labels, value)
+        })
+      }
+    })
   }
 })
 
@@ -116,6 +127,11 @@ describe('OpsErrorDetailModal', () => {
     expect(panel.text()).toContain('response.failed')
     expect(panel.text()).toContain('admin.ops.errorDetail.sseRecovery.decision.retry_precise')
     expect(panel.text()).toContain('admin.ops.errorDetail.sseRecovery.reason.output_started')
+    expect(panel.text()).toContain('admin.ops.errorDetail.sseRecovery.kind.encrypted')
+    expect(panel.text()).not.toContain('sseRecovery.outcomeLabel')
+    expect(panel.text()).not.toContain('sseRecovery.attempts')
+    expect(panel.text()).not.toContain('sseRecovery.commit_event')
+    expect(panel.text()).not.toContain('sseRecovery.admissionReevaluation')
     expect(panel.text()).not.toContain('decision.recovered')
     expect(panel.text()).not.toContain('private-')
     expect(panel.text()).toContain('admin.ops.errorDetail.sseRecovery.reason.unknown')
@@ -127,6 +143,115 @@ describe('OpsErrorDetailModal', () => {
     expect(rows[1].findAll('dd').map(cell => cell.text())).toEqual([
       '—', 'common.yes', '—', 'common.yes', 'common.no', 'common.yes', '—'
     ])
+    wrapper.unmount()
+  })
+
+  it('distinguishes retry scheduling from the final outcome and counts upstream sends including the first', async () => {
+    mocks.getRequestErrorDetail.mockResolvedValue({
+      id: 10,
+      status_code: 200,
+      upstream_errors: JSON.stringify([
+        { account_id: 12, sse_recovery: {
+          kind: 'admission', decision: 'failover_admission', reason: 'admission_unavailable',
+          event: 'error', first_event: 'comment', commit_reason: 'heartbeat', headers_committed: true,
+          heartbeat_count: 3, output_bytes: 0, attempts: 2, heartbeat_only: true, output_started: false,
+          execution_risk: false, has_usage: false, retry_scheduled: true, outcome: 'failed',
+          next_turn_recorded: false, filtered_items: 0
+        } },
+        { account_id: 13, sse_recovery: {
+          kind: 'encrypted', decision: 'retry_redacted', reason: 'redacted_rejection',
+          event: 'response.failed', first_event: 'response.created', commit_reason: 'metadata',
+          headers_committed: false, heartbeat_count: 0, output_bytes: 0, attempts: 2,
+          retry_scheduled: true, outcome: 'recovered', locator: 'redacted_single',
+          record_reason: 'suspect_recorded', next_turn_recorded: true, filtered_items: 1
+        } }
+      ])
+    })
+    const wrapper = shallowMount(OpsErrorDetailModal, {
+      props: { show: true, errorId: 10, errorType: 'request' },
+      global: { stubs: { BaseDialog: { template: '<div><slot /></div>' }, Icon: true } }
+    })
+    await flushPromises()
+    const panel = wrapper.get('[data-testid="error-detail-sse-recovery"]')
+    const rows = panel.findAll('dl')
+    expect(rows).toHaveLength(2)
+    expect(panel.text()).toContain('sseRecovery.kind.admission')
+    expect(panel.text()).toContain('sseRecovery.decision.failover_admission')
+    expect(panel.text()).toContain('sseRecovery.reason.admission_unavailable')
+    expect(panel.text()).toContain('sseRecovery.outcome.failed')
+    expect(rows[0].findAll('dd').map(cell => cell.text())).toEqual([
+      'comment', 'admin.ops.errorDetail.sseRecovery.commitReason.heartbeat', 'common.yes', '3', '0', '2',
+      'common.yes', 'common.no', 'common.no', 'common.no', 'common.yes', 'common.no'
+    ])
+    expect(rows[0].text()).toContain('sseRecovery.admissionReevaluation')
+    expect(rows[0].text()).not.toContain('sseRecovery.next_turn_recorded')
+    expect(panel.text()).toContain('sseRecovery.decision.retry_redacted')
+    expect(panel.text()).toContain('sseRecovery.outcome.recovered')
+    expect(rows[1].text()).toContain('response.created')
+    expect(rows[1].text()).toContain('sseRecovery.commitReason.metadata')
+    expect(rows[1].text()).toContain('sseRecovery.locatorReason.redacted_single')
+    expect(rows[1].text()).toContain('sseRecovery.recordReason.suspect_recorded')
+    expect(rows[1].text()).toContain('sseRecovery.next_turn_recorded')
+    expect(rows[1].text()).not.toContain('sseRecovery.admissionReevaluation')
+    wrapper.unmount()
+  })
+
+  it('distinguishes the first SSE event, first output event, and next-turn account reevaluation', async () => {
+    mocks.getRequestErrorDetail.mockResolvedValue({
+      id: 12,
+      status_code: 200,
+      upstream_errors: JSON.stringify([{ sse_recovery: {
+        kind: 'admission', decision: 'skipped', reason: 'output_started', event: 'error',
+        first_event: 'response.created', commit_event: 'response.output_text.delta', commit_reason: 'text',
+        output_started: true, retry_scheduled: false, next_turn_recorded: true, record_reason: 'recorded'
+      } }])
+    })
+    const wrapper = shallowMount(OpsErrorDetailModal, {
+      props: { show: true, errorId: 12, errorType: 'request' },
+      global: { stubs: { BaseDialog: { template: '<div><slot /></div>' }, Icon: true } }
+    })
+    await flushPromises()
+    const panel = wrapper.get('[data-testid="error-detail-sse-recovery"]')
+    const facts = Object.fromEntries(panel.findAll('dl > div').map(row => [
+      row.get('dt').text(), row.get('dd').text()
+    ]))
+    expect(facts).toMatchObject({
+      'admin.ops.errorDetail.sseRecovery.first_event': 'response.created',
+      'admin.ops.errorDetail.sseRecovery.commit_event': 'response.output_text.delta',
+      'admin.ops.errorDetail.sseRecovery.retry_scheduled': 'common.no',
+      'admin.ops.errorDetail.sseRecovery.admissionReevaluation': 'common.yes'
+    })
+    expect(panel.text()).not.toContain('sseRecovery.next_turn_recorded')
+    expect(panel.text()).not.toContain('sseRecovery.recordReason.recorded')
+    expect(wrapper.get('pre').text()).toContain('"commit_event": "response.output_text.delta"')
+    wrapper.unmount()
+  })
+
+  it('only shows recognized SSE event names and safe enum labels, even for older untrusted records', async () => {
+    mocks.getRequestErrorDetail.mockResolvedValue({
+      id: 11,
+      status_code: 400,
+      upstream_errors: JSON.stringify([{ sse_recovery: {
+        kind: 'private_kind', decision: 'filtered_suspect', reason: 'suspect_history',
+        first_event: 'response.private_data.delta', commit_event: 'response.output_text.delta.private_id',
+        event: 'private_event', commit_reason: 'private_commit',
+        locator: 'rs_private', record_reason: 'private_record', outcome: 'private_outcome',
+        heartbeat_count: -1, output_bytes: 'private_bytes', attempts: 'private_attempts', filtered_items: 2,
+        message: 'private_rejection', item_id: 'private_id'
+      } }])
+    })
+    const wrapper = shallowMount(OpsErrorDetailModal, {
+      props: { show: true, errorId: 11, errorType: 'request' },
+      global: { stubs: { BaseDialog: { template: '<div><slot /></div>' }, Icon: true } }
+    })
+    await flushPromises()
+    const panel = wrapper.get('[data-testid="error-detail-sse-recovery"]')
+    expect(panel.text()).toContain('sseRecovery.decision.filtered_suspect')
+    expect(panel.text()).toContain('sseRecovery.reason.suspect_history')
+    expect(panel.text()).toContain('sseRecovery.reason.unknown')
+    expect(wrapper.text()).not.toContain('private')
+    expect(wrapper.get('pre').text()).toContain('"filtered_items": 2')
+    expect(panel.text()).not.toContain('-1')
     wrapper.unmount()
   })
 

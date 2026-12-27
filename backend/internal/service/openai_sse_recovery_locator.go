@@ -2,6 +2,7 @@ package service
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -28,10 +29,122 @@ func openAISSEGenericRejection(message string) bool {
 	return false
 }
 
+// Only SSE opts into a relay's exact redaction marker. In particular this must
+// not affect the HTTP 400 path or make a missing/mismatched rs_* ID generic.
+func locateOpenAISSERejectionWithPolicy(body, rejection []byte, allowRedacted bool) (digest string, shareable bool, reason string) {
+	if len(rejection) > 65536 {
+		return "", false, "invalid_rejection"
+	}
+	event := gjson.ParseBytes(rejection)
+	if event.Get("response.error.message").String() != openAIEncryptedErrorRedacted {
+		return locateOpenAISSERejection(body, rejection)
+	}
+	if !utf8.Valid(rejection) || !openAIEncryptedJSONUnambiguous(rejection) || !openAISSERedactedFailure(event) {
+		return "", false, "invalid_rejection"
+	}
+	if !allowRedacted {
+		return "", false, "redacted_disabled"
+	}
+	candidates, _, refusal := openAISSESuspectHistory(body)
+	if refusal != "" {
+		return "", false, refusal
+	}
+	if len(candidates) > 1 {
+		return "", false, "redacted_ambiguous"
+	}
+	return openAIEncryptedContentDigest(candidates[0].cipher), false, "redacted_single"
+}
+
+// Unrecognized targets or competing diagnostics anywhere in the envelope
+// defeat attribution. Response IDs and relay request IDs aren't item IDs.
+func openAISSERedactedFailure(event gjson.Result) bool {
+	const code = "invalid_encrypted_content"
+	response := event.Get("response")
+	e := response.Get("error")
+	if event.Get("type").String() != "response.failed" || response.Get("status").String() != "failed" ||
+		(response.Get("object").Exists() && response.Get("object").String() != "response") ||
+		e.Get("code").String() != code || (e.Get("type").String() != "invalid_request_error" && e.Get("type").String() != code) {
+		return false
+	}
+	if !openAISSEOnlyFields(event, "type", "response", "sequence_number", "event_id", "request_id", "upstream_request_id",
+		"status", "status_code", "upstream_code", "param", "usage", "tool_usage", "output") ||
+		!openAISSEOnlyFields(response, "id", "object", "model", "created_at", "completed_at", "error", "request_id", "upstream_request_id",
+			"status", "status_code", "upstream_code", "param", "usage", "tool_usage", "output") ||
+		!openAISSEOnlyFields(e, "code", "type", "message", "status", "status_code", "upstream_code", "param", "request_id", "upstream_request_id") {
+		return false
+	}
+	for _, obj := range []gjson.Result{event, response, e} {
+		for _, field := range []string{"id", "event_id", "request_id", "upstream_request_id"} {
+			if id := obj.Get(field); id.Type != gjson.Null && (id.Type != gjson.String || strings.HasPrefix(id.String(), "rs_")) {
+				return false
+			}
+		}
+		if param := obj.Get("param"); param.Type != gjson.Null && param.String() != "input" {
+			return false
+		}
+		if upstream := obj.Get("upstream_code"); upstream.Exists() && upstream.String() != code {
+			return false
+		}
+		if !openAISSEBadRequestOrAbsent(obj.Get("status_code")) {
+			return false
+		}
+	}
+	return openAISSEBadRequestOrAbsent(event.Get("status")) && openAISSEBadRequestOrAbsent(e.Get("status"))
+}
+
+func openAISSEBadRequestOrAbsent(status gjson.Result) bool {
+	return !status.Exists() || status.Raw == "400" || (status.Type == gjson.String && status.String() == "400")
+}
+
+func openAISSEOnlyFields(obj gjson.Result, allowed ...string) bool {
+	if !obj.IsObject() {
+		return false
+	}
+	ok := true
+	obj.ForEach(func(k, _ gjson.Result) bool {
+		ok = slices.Contains(allowed, k.String())
+		return ok
+	})
+	return ok
+}
+
+// A terminal may refine a generic error. It cannot erase a conflicting
+// diagnosis, change the target or widen a precise rejection to several items.
+// This check can only veto recovery; the final frame still needs validation.
+func openAISSEConflictingRejections(body, provisional, final []byte) bool {
+	if len(provisional) == 0 {
+		return false
+	}
+	firstAdmission, firstValid := openAISSEAdmissionRejection(provisional, "error")
+	lastAdmission, lastValid := openAISSEAdmissionRejection(final, "response.failed")
+	if firstAdmission || lastAdmission {
+		return !firstValid || !lastValid
+	}
+	firstEncrypted := isOpenAIInvalidEncryptedContentSSE(provisional, "error")
+	lastEncrypted := isOpenAIInvalidEncryptedContentSSE(final, "response.failed")
+	if !firstEncrypted || !lastEncrypted {
+		return firstEncrypted != lastEncrypted
+	}
+	previous, _, reason := inspectOpenAISSERejection(body, provisional, true)
+	switch reason {
+	case "ambiguous_history", "single_reasoning":
+		return false
+	case "item_id", "locator":
+		current, _, _ := locateOpenAISSERejectionWithPolicy(body, final, true)
+		return previous != current
+	default:
+		return true
+	}
+}
+
 // locateOpenAISSERejection returns only a digest, sharing eligibility and a
 // fixed diagnostic. "ambiguous_history" authorizes inspection by the opt-in
 // history recovery policy; it never authorizes removing items on its own.
 func locateOpenAISSERejection(body, rejection []byte) (digest string, shareable bool, reason string) {
+	return inspectOpenAISSERejection(body, rejection, false)
+}
+
+func inspectOpenAISSERejection(body, rejection []byte, provisional bool) (digest string, shareable bool, reason string) {
 	e := openAIEncryptedRejectionObject(rejection)
 	message := e.Get("message").String()
 	if !isOpenAIInvalidEncryptedContentError(e.Get("code").String(), message) || !utf8.Valid(rejection) {
@@ -39,9 +152,25 @@ func locateOpenAISSERejection(body, rejection []byte) (digest string, shareable 
 	}
 	event := gjson.ParseBytes(rejection)
 	response := event.Get("response")
+	itemID := openAISSERejectedItem.FindStringSubmatch(message)
 	// A relay may repeat diagnostics outside the selected error object.
 	// Conflicting targets or HTTP statuses must veto both retry and caching.
-	for _, obj := range []gjson.Result{event, response, e} {
+	diagnostics := []gjson.Result{event, response, e}
+	for _, wrapper := range []gjson.Result{event.Get("error"), response.Get("error")} {
+		if wrapper.IsObject() && wrapper.Get("code").Type == gjson.Null && wrapper.Get("type").String() == "invalid_request_error" {
+			// The decoder has already unwrapped one JSON error in message.
+			diagnostics = append(diagnostics, wrapper, gjson.Parse(wrapper.Get("message").String()))
+		}
+	}
+	for _, obj := range diagnostics {
+		if code := obj.Get("upstream_code"); code.Type != gjson.Null && !strings.EqualFold(code.String(), e.Get("code").String()) {
+			return "", false, "invalid_rejection"
+		}
+		for _, field := range []string{"item_id", "target_item_id"} {
+			if id := obj.Get(field); id.Type != gjson.Null && (itemID == nil || id.String() != itemID[2]) {
+				return "", false, "invalid_rejection"
+			}
+		}
 		if param := obj.Get("param"); param.Type != gjson.Null && param.String() != "input" {
 			return "", false, "invalid_rejection"
 		}
@@ -77,9 +206,11 @@ func locateOpenAISSERejection(body, rejection []byte) (digest string, shareable 
 	if status := event.Get("response.status"); status.Exists() && status.String() != "failed" {
 		return "", false, "invalid_rejection"
 	}
-	itemID := openAISSERejectedItem.FindStringSubmatch(message)
 	locator := openAIEncryptedLocator.FindStringSubmatch(message)
-	if (itemID != nil && itemID[1] != itemID[3]) || (itemID == nil && locator == nil && !openAISSEGenericRejection(message)) {
+	// A bare redaction is never a recovery signal on its own. In a pair it
+	// carries no target and may be clarified by an authoritative failure.
+	bareRedaction := provisional && message == openAIEncryptedErrorRedacted && e.Get("code").String() == "invalid_encrypted_content"
+	if (itemID != nil && itemID[1] != itemID[3]) || (itemID == nil && locator == nil && !openAISSEGenericRejection(message) && !bareRedaction) {
 		return "", false, "invalid_rejection"
 	}
 	candidates, protected, refusal := openAISSEHistoryCandidates(body, false)

@@ -151,25 +151,39 @@
           {{ t('admin.ops.errorDetail.sseRecovery.title') }}
         </h3>
         <div class="mt-3 divide-y divide-gray-200 dark:divide-dark-700">
-          <div v-for="{ index, accountId, recovery } in recoveryEvents" :key="index" class="py-3 first:pt-0 last:pb-0">
+          <div v-for="{ index, accountId, recovery, facts } in recoveryEvents" :key="index" class="py-3 first:pt-0 last:pb-0">
             <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
+              <span class="rounded bg-gray-200 px-2 py-0.5 text-xs text-gray-800 dark:bg-dark-700 dark:text-gray-200">
+                {{ recoveryLabel('kind', recovery.kind || 'encrypted') }}
+              </span>
               <strong class="text-gray-900 dark:text-white">
                 {{ recoveryLabel('decision', recovery.decision) }}
               </strong>
+              <span v-if="recovery.outcome" class="font-medium text-gray-900 dark:text-white">
+                {{ t('admin.ops.errorDetail.sseRecovery.outcomeLabel') }}
+                <strong :class="{
+                  'text-green-700 dark:text-green-300': recovery.outcome === 'recovered',
+                  'text-red-700 dark:text-red-300': recovery.outcome === 'failed'
+                }">{{ recoveryLabel('outcome', recovery.outcome) }}</strong>
+              </span>
               <span v-if="recovery.reason" class="text-gray-600 dark:text-gray-300">
                 {{ recoveryLabel('reason', recovery.reason) }}
               </span>
               <span v-if="accountId" class="text-xs text-gray-500 dark:text-gray-400">
                 {{ t('admin.ops.errorDetail.account') }} #{{ accountId }}
               </span>
-              <code v-if="recovery.event === 'error' || recovery.event === 'response.failed'" class="text-xs text-gray-500 dark:text-gray-400">
+              <code v-if="isRecoveryEvent(recovery.event)" class="text-xs text-gray-500 dark:text-gray-400">
                 {{ recovery.event }}
               </code>
             </div>
             <dl class="mt-3 grid grid-cols-1 gap-x-6 gap-y-2 text-xs sm:grid-cols-2 lg:grid-cols-3">
-              <div v-for="key in recoveryFacts" :key="key" class="flex justify-between gap-2">
-                <dt class="text-gray-500 dark:text-gray-400">{{ t(`admin.ops.errorDetail.sseRecovery.${key}`) }}</dt>
-                <dd class="font-medium text-gray-900 dark:text-white">{{ recoveryValue(recovery[key]) }}</dd>
+              <div v-for="key in facts" :key="key" class="flex min-w-0 justify-between gap-2">
+                <dt class="text-gray-500 dark:text-gray-400">
+                  {{ recovery.kind === 'admission' && key === 'next_turn_recorded'
+                    ? t('admin.ops.errorDetail.sseRecovery.admissionReevaluation')
+                    : t(`admin.ops.errorDetail.sseRecovery.${key}`) }}
+                </dt>
+                <dd class="min-w-0 max-w-[60%] break-words text-right font-medium text-gray-900 dark:text-white">{{ recoveryValue(key, recovery[key]) }}</dd>
               </div>
             </dl>
           </div>
@@ -322,7 +336,7 @@ import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { useAppStore } from '@/stores'
-import { opsAPI, type OpsErrorDetail } from '@/api/admin/ops'
+import { opsAPI, type OpsErrorDetail, type OpsSSERecoveryDiagnostic } from '@/api/admin/ops'
 import { formatDateTime } from '@/utils/format'
 import { useClipboard } from '@/composables/useClipboard'
 import { extractReportedHeaderGroups, parseUpstreamEvents, resolveUpstreamPayload } from '../utils/errorDetailResponse'
@@ -386,24 +400,85 @@ const { copyToClipboard } = useClipboard()
 
 const upstreamEvents = computed(() => parseUpstreamEvents(detail.value?.upstream_errors))
 const reportedHeaderGroups = computed(() => extractReportedHeaderGroups(upstreamEvents.value))
-const recoveryFacts = [
-  'heartbeat_only', 'output_started', 'execution_risk', 'has_usage', 'retry_scheduled', 'next_turn_recorded', 'filtered_items'
-] as const
+const streamFacts = ['first_event', 'commit_event', 'commit_reason', 'headers_committed', 'heartbeat_count', 'output_bytes', 'attempts'] as const
+const commonFacts = ['heartbeat_only', 'output_started', 'execution_risk', 'has_usage', 'retry_scheduled'] as const
+const historyFacts = ['locator', 'record_reason'] as const
 const recoveryEvents = computed(() => upstreamEvents.value.flatMap((event, index) => {
   const recovery = event.sse_recovery
   if (!recovery || typeof recovery.decision !== 'string' || !recovery.decision) return []
   const accountId = typeof event.account_id === 'number' && event.account_id > 0 ? event.account_id : null
-  return [{ index, accountId, recovery }]
+  const facts: (keyof OpsSSERecoveryDiagnostic)[] = [...streamFacts.filter(key => recovery[key] != null), ...commonFacts]
+  if (recovery.kind === 'admission') {
+    if (recovery.next_turn_recorded != null) facts.push('next_turn_recorded')
+  } else {
+    facts.push(...historyFacts.filter(key => recovery[key] != null), 'next_turn_recorded', 'filtered_items')
+  }
+  return [{ index, accountId, recovery, facts }]
 }))
 
-function recoveryLabel(group: 'decision' | 'reason', value: string) {
-  const key = `admin.ops.errorDetail.sseRecovery.${group}.${value}`
-  return /^[a-z_]+$/.test(value) && te(key) ? t(key) : t('admin.ops.errorDetail.sseRecovery.reason.unknown')
+const recoveryEnums = {
+  kind: 'kind', decision: 'decision', reason: 'reason', outcome: 'outcome',
+  commit_reason: 'commitReason', locator: 'locatorReason', record_reason: 'recordReason'
+} as const
+type RecoveryLabelGroup = (typeof recoveryEnums)[keyof typeof recoveryEnums]
+
+function isRecoveryEvent(value: unknown) {
+  return value === 'error' || value === 'response.failed' || value === 'http'
 }
 
-function recoveryValue(value: boolean | number) {
-  if (typeof value === 'boolean') return t(value ? 'common.yes' : 'common.no')
-  return Number.isSafeInteger(value) && value >= 0 ? String(value) : '—'
+function recoveryLabelKey(group: RecoveryLabelGroup, value: unknown) {
+  if (typeof value !== 'string' || !/^[a-z_]+$/.test(value)) return ''
+  const key = `admin.ops.errorDetail.sseRecovery.${group}.${value}`
+  return te(key) ? key : ''
+}
+
+function recoveryLabel(group: RecoveryLabelGroup, value: unknown) {
+  return t(recoveryLabelKey(group, value) || 'admin.ops.errorDetail.sseRecovery.reason.unknown')
+}
+
+// Event names are protocol literals, so unlike translated enums they need
+// their own exact allowlist. Never render an arbitrary upstream event name.
+const streamEventNames = new Set([
+  'ping', 'heartbeat', 'pong', 'keepalive', 'comment', 'error', 'unknown',
+  'response.created', 'response.queued', 'response.in_progress', 'response.metadata', 'response.metadata.delta',
+  'response.failed', 'response.incomplete', 'response.completed', 'response.done', 'response.cancelled', 'response.canceled',
+  'response.output_item.added', 'response.output_item.done', 'response.content_part.added', 'response.content_part.done',
+  'response.output_text.delta', 'response.output_text.done', 'response.output_text.annotation.added',
+  'response.refusal.delta', 'response.refusal.done', 'response.reasoning.delta', 'response.reasoning.done',
+  'response.reasoning_text.delta', 'response.reasoning_text.done', 'response.reasoning_summary_part.added',
+  'response.reasoning_summary_part.done', 'response.reasoning_summary_text.delta', 'response.reasoning_summary_text.done',
+  'response.function_call_arguments.delta', 'response.function_call_arguments.done',
+  'response.custom_tool_call_input.delta', 'response.custom_tool_call_input.done',
+  'response.web_search_call.in_progress', 'response.web_search_call.searching', 'response.web_search_call.completed',
+  'response.file_search_call.in_progress', 'response.file_search_call.searching', 'response.file_search_call.completed',
+  'response.code_interpreter_call.in_progress', 'response.code_interpreter_call.interpreting', 'response.code_interpreter_call.completed',
+  'response.code_interpreter_call_code.delta', 'response.code_interpreter_call_code.done',
+  'response.image_generation_call.in_progress', 'response.image_generation_call.generating',
+  'response.image_generation_call.partial_image', 'response.image_generation_call.completed',
+  'response.audio.delta', 'response.audio.done', 'response.output_audio.delta', 'response.output_audio.done',
+  'response.audio_transcript.delta', 'response.audio_transcript.done'
+])
+
+const recoveryCounts = new Set(['heartbeat_count', 'output_bytes', 'attempts', 'filtered_items'])
+const recoveryFlags = new Set<string>([...commonFacts, 'headers_committed', 'next_turn_recorded'])
+
+function isSafeRecoveryField(key: string, value: unknown) {
+  if (Object.prototype.hasOwnProperty.call(recoveryEnums, key)) {
+    return !!recoveryLabelKey(recoveryEnums[key as keyof typeof recoveryEnums], value)
+  }
+  if (key === 'event') return isRecoveryEvent(value)
+  if (key === 'first_event' || key === 'commit_event') return typeof value === 'string' && streamEventNames.has(value)
+  if (recoveryCounts.has(key)) return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+  return recoveryFlags.has(key) && typeof value === 'boolean'
+}
+
+function recoveryValue(key: string, value: unknown) {
+  if (key === 'commit_reason' || key === 'locator' || key === 'record_reason') return recoveryLabel(recoveryEnums[key], value)
+  if (key === 'first_event' || key === 'commit_event') {
+    return value !== 'unknown' && isSafeRecoveryField(key, value) ? String(value) : t('admin.ops.errorDetail.sseRecovery.reason.unknown')
+  }
+  if (!isSafeRecoveryField(key, value)) return '—'
+  return typeof value === 'boolean' ? t(value ? 'common.yes' : 'common.no') : String(value)
 }
 
 function copyReportedHeader(name: string, value: string) {
@@ -509,7 +584,18 @@ function goBack() {
 function prettyJSON(raw?: string): string {
   if (!raw) return 'N/A'
   try {
-    return JSON.stringify(JSON.parse(raw), null, 2)
+    const parsed = JSON.parse(raw)
+    // The payload preview must not re-expose fields suppressed by the panel.
+    if (Array.isArray(parsed)) {
+      for (const event of parsed) {
+        const diagnostic = event?.sse_recovery
+        if (diagnostic == null) continue
+        event.sse_recovery = typeof diagnostic === 'object'
+          ? Object.fromEntries(Object.entries(diagnostic).filter(([key, value]) => isSafeRecoveryField(key, value)))
+          : undefined
+      }
+    }
+    return JSON.stringify(parsed, null, 2)
   } catch {
     return raw
   }

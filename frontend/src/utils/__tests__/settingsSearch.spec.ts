@@ -43,6 +43,27 @@ describe('settings feature search', () => {
     }
   })
 
+  it('links OpenAI recovery labels and upstream errors to their gateway controls', () => {
+    for (const [locale, messages, suspect, delay, output] of [
+      ['zh', zh, '疑似失效记录有效期', '同账号重试延迟', '增强流式输出识别'],
+      ['en', en, 'Suspected rejection lifetime', 'Same-account retry delay', 'Enhanced stream output detection']
+    ] as const) {
+      const entries = buildFeatureSearchEntries(withSettingsSearch([
+        { path: '/admin/settings', label: 'Settings' }
+      ], key => translate(messages, key), locale, 'v1', fields))
+      for (const [query, field] of [
+        ['invalid_encrypted_content', 'sseRecovery.redacted'],
+        ['admission_unavailable', 'admissionRecovery.title'],
+        [suspect, 'sseRecovery.suspectTtl'],
+        [delay, 'admissionRecovery.delay'],
+        [output, 'sseRecovery.enhancedOutput']
+      ] as const) {
+        const path = `/admin/settings?tab=gateway&field=gatewayForwarding.${field}#settings-section-gateway-forwarding`
+        expect(searchFeatures(entries, query).some(item => item.path === path), query).toBe(true)
+      }
+    }
+  })
+
   it('keeps a unique destination for each field and includes list-based controls', () => {
     const ids = fields.map(field => field.id).filter(Boolean)
     expect(new Set(ids).size).toBe(ids.length)
