@@ -64,7 +64,12 @@ func ProvideAdminHandlers(
 	settingService *service.SettingService,
 	openAIGatewayService *service.OpenAIGatewayService,
 	autoCredit service.AutoCreditRepository,
+	accountRepo service.AccountRepository,
+	customUpstreamHandler *admin.CustomUpstreamHandler,
 ) *AdminHandlers {
+	if members, ok := accountRepo.(service.ProviderAccountRepository); ok {
+		accountHandler.SetProviderAccounts(members)
+	}
 	userHandler.SetAutoCredit(autoCredit)
 	accountHandler.SetUpstreamBillingProbeService(upstreamBillingProbe)
 	accountHandler.SetOllamaCloudUsageService(ollamaCloudUsage)
@@ -108,6 +113,7 @@ func ProvideAdminHandlers(
 		PelicanGroupTest:       pelicanGroupTestHandler,
 		ControlledExperiment:   controlledExperimentHandler,
 		Channel:                channelHandler,
+		CustomUpstream:         customUpstreamHandler,
 		ChannelMonitor:         channelMonitorHandler,
 		ChannelMonitorTemplate: channelMonitorTemplateHandler,
 		ContentModeration:      contentModerationHandler,
@@ -171,6 +177,7 @@ func ProvideOpenAIGatewayHandler(
 	coordinator *securityaudit.Coordinator,
 	compositeResolver *service.CompositeRouteResolver,
 	videoTasks service.VideoTaskRepository,
+	customUpstream *service.CustomUpstreamService,
 ) *OpenAIGatewayHandler {
 	gatewayService.SetPluginManager(pluginManager)
 	h := NewOpenAIGatewayHandler(gatewayService, concurrencyService, billingCacheService, apiKeyService,
@@ -179,6 +186,7 @@ func ProvideOpenAIGatewayHandler(
 	h.securityAuditCoordinator = coordinator
 	h.grokMediaEligibilityProber = grokQuotaService
 	h.videoTasks = videoTasks
+	h.customUpstream = customUpstream
 	return h
 }
 
@@ -236,6 +244,7 @@ func ProvideUserHandler(userService *service.UserService, authService *service.A
 func ProvideHandlers(
 	db *sql.DB,
 	client *ent.Client,
+	settings *service.SettingService,
 	adminService service.AdminService,
 	accounts service.AccountRepository,
 	probe *service.AccountTestService,
@@ -278,7 +287,7 @@ func ProvideHandlers(
 	_ *service.IdempotencyCleanupService,
 	_ *service.OpenAIQuotaAutoResetService,
 ) *Handlers {
-	supplierHandler := &SupplierHandler{db: db, client: client, admin: adminService, accounts: accounts, probe: probe, concurrency: concurrency, ops: ops}
+	supplierHandler := &SupplierHandler{db: db, client: client, settings: settings, admin: adminService, accounts: accounts, probe: probe, concurrency: concurrency, ops: ops}
 	return &Handlers{
 		QQBot:            qqBotHandler,
 		Lottery:          lotteryHandler,
@@ -389,6 +398,7 @@ var ProviderSet = wire.NewSet(
 	admin.NewOpenAIReloginHandler,
 	admin.NewAccountTokenGuardV2Handler,
 	admin.ProvideMatureChannelHandler,
+	admin.NewCustomUpstreamHandler,
 	admin.NewChannelMonitorHandler,
 	admin.NewChannelMonitorRequestTemplateHandler,
 	admin.NewContentModerationHandlerWithSafetyPrompt,

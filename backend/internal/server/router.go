@@ -158,6 +158,7 @@ func registerRoutes(
 	panelRateLimiter := middleware2.NewPanelRateLimiter(redisClient, settingService)
 
 	// 注册各模块路由
+	routes.RegisterWebChat(v1, r, apiKeyService, jwtAuth, settingService, panelRateLimiter, h.Gateway)
 	routes.RegisterAuthRoutes(v1, h, jwtAuth, auditLog, redisClient, settingService, panelRateLimiter)
 	routes.RegisterTeamRoutes(v1, h, jwtAuth, optionalJWTAuth, auditLog, settingService, panelRateLimiter)
 	if h.PelicanShowcase != nil {
@@ -171,6 +172,7 @@ func registerRoutes(
 		supplier.GET("/overview", h.Supplier.Overview)
 		supplier.POST("/accounts", h.Supplier.Import)
 		supplier.PUT("/accounts/:id", h.Supplier.Update)
+		supplier.DELETE("/accounts/:id", h.Supplier.Delete)
 		supplier.GET("/billing", h.Supplier.Billing)
 		supplier.GET("/rate-changes", h.Supplier.Rates)
 		supplier.GET("/accounts", h.Supplier.Accounts)

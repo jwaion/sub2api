@@ -92,6 +92,12 @@
                   class="settings-tab-badge"
                 />
                 <NewFeatureBadge
+                  v-if="tab.key === 'features' && form.model_plaza_mode === 'v2'"
+                  :notice-id="NEW_FEATURE_NOTICES.modelPlazaDetails"
+                  :user-id="authStore.user?.id"
+                  class="settings-tab-badge"
+                />
+                <NewFeatureBadge
                   v-if="tab.key === 'gateway'"
                   :notice-id="NEW_FEATURE_NOTICES.openai409OmitEncryptedHistory"
                   :user-id="authStore.user?.id"
@@ -166,6 +172,12 @@
                 <NewFeatureBadge
                   v-if="tab.key === 'payment'"
                   :notice-id="NEW_FEATURE_NOTICES.catfkRecharge"
+                  :user-id="authStore.user?.id"
+                  class="settings-tab-badge"
+                />
+                <NewFeatureBadge
+                  v-if="tab.key === 'payment'"
+                  :notice-id="NEW_FEATURE_NOTICES.liandongDirectPayment"
                   :user-id="authStore.user?.id"
                   class="settings-tab-badge"
                 />
@@ -740,6 +752,20 @@
               </p>
             </div>
             <OpenAIWebSocketIngressSettings />
+          </div>
+
+          <!-- Request failover -->
+          <div class="card">
+            <div class="border-b border-gray-100 px-6 py-4 dark:border-dark-700">
+              <h2 id="settings-section-request-failover" tabindex="-1" class="flex items-center gap-2 text-lg font-semibold text-gray-900 dark:text-white">
+                {{ t("admin.settings.requestFailover.title") }}
+                <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.requestFailover" :user-id="authStore.user?.id" />
+              </h2>
+              <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                {{ t("admin.settings.requestFailover.description") }}
+              </p>
+            </div>
+            <RequestFailoverSettings />
           </div>
 
           <!-- OpenAI Response Header Timeout -->
@@ -1892,6 +1918,29 @@
                 <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
                   {{ t("admin.settings.registration.frontendUrlHint") }}
                 </p>
+                <div class="mt-4">
+                  <label
+                    class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                  >
+                    {{ t("admin.settings.registration.frontendUrlAllowlist") }}
+                  </label>
+                  <textarea
+                    v-model="frontendUrlAllowlistInput"
+                    rows="3"
+                    class="input font-mono text-sm"
+                    data-testid="frontend-url-allowlist-input"
+                    :placeholder="
+                      t(
+                        'admin.settings.registration.frontendUrlAllowlistPlaceholder',
+                      )
+                    "
+                  />
+                  <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                    {{
+                      t("admin.settings.registration.frontendUrlAllowlistHint")
+                    }}
+                  </p>
+                </div>
               </div>
 
               <!-- Registration IP quota is independent of login protection. -->
@@ -7901,6 +7950,13 @@
           v-model:hidden="form.sidebar_hidden_menu_items"
           :settings="form"
         />
+        <div class="card flex items-center justify-between gap-4 px-6 py-4">
+          <div class="flex items-center gap-2">
+            <label for="paofu-ops-enabled" class="font-semibold">{{ t('supplierPortal.ops') }}</label>
+            <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.paofuOps" :user-id="authStore.user?.id" />
+          </div>
+          <Toggle id="paofu-ops-enabled" v-model="form.paofu_ops_enabled" />
+        </div>
         <GroupQualityRoutingSettings v-model="form.api_key_group_quality_routing_enabled" :multi-group-enabled="form.api_key_multi_group_enabled" :user-id="authStore.user?.id" />
         <GroupFailoverSettings v-model="form.api_key_group_failover_enabled" :multi-group-enabled="form.api_key_multi_group_enabled" :user-id="authStore.user?.id" />
         <div class="card" data-testid="api-key-multi-group-settings">
@@ -8266,6 +8322,12 @@
                 :user-id="authStore.user?.id"
                 class="ml-2 align-middle"
               />
+              <NewFeatureBadge
+                v-if="!form.model_plaza_enabled && form.model_plaza_mode === 'v2'"
+                :notice-id="NEW_FEATURE_NOTICES.modelPlazaDetails"
+                :user-id="authStore.user?.id"
+                class="ml-2 align-middle"
+              />
             </h2>
             <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
               {{ t('admin.settings.features.modelPlaza.description') }}
@@ -8326,6 +8388,25 @@
                 id="model-plaza-performance-enabled"
                 v-model="form.model_plaza_performance_enabled"
                 aria-describedby="model-plaza-performance-hint"
+              />
+            </div>
+
+            <div v-if="form.model_plaza_enabled && form.model_plaza_mode === 'v2'" id="model-plaza-scores" class="flex items-center justify-between gap-4">
+              <div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <label for="model-plaza-scores-enabled" class="text-sm font-medium text-gray-700 dark:text-gray-300">
+                    {{ t('admin.settings.features.modelPlaza.scores') }}
+                  </label>
+                  <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.modelPlazaDetails" :user-id="authStore.user?.id" />
+                </div>
+                <p id="model-plaza-scores-hint" class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                  {{ t('admin.settings.features.modelPlaza.scoresHint') }}
+                </p>
+              </div>
+              <Toggle
+                id="model-plaza-scores-enabled"
+                v-model="form.model_plaza_scores_enabled"
+                aria-describedby="model-plaza-scores-hint"
               />
             </div>
 
@@ -9852,6 +9933,8 @@
             </div>
           </div>
 
+          <LiandongSettingsCard :user-id="authStore.user?.id" v-model="liandong" :proxies="webSearchProxies" />
+
           <!-- 充值优惠阶梯（独立卡片，与服务商管理同级） -->
           <RechargeBonusTierEditor
             v-if="form.payment_enabled"
@@ -10530,7 +10613,10 @@ import RequestTimezoneSettings from "@/components/settings/RequestTimezoneSettin
 import OpenAISpaceDomains from "@/components/settings/OpenAISpaceDomains.vue";
 import AnthropicDisconnectDrainSettings from "@/components/settings/AnthropicDisconnectDrainSettings.vue";
 import AccountPerformanceSettings from "@/components/settings/AccountPerformanceSettings.vue";
+import RequestFailoverSettings from "@/components/settings/RequestFailoverSettings.vue";
 import Toggle from "@/components/common/Toggle.vue";
+import LiandongSettingsCard from "@/components/admin/settings/LiandongSettingsCard.vue";
+import { createLiandongForm, liandongPayload } from "@/components/admin/settings/liandongForm";
 import ProxySelector from "@/components/common/ProxySelector.vue";
 import ImageUpload from "@/components/common/ImageUpload.vue";
 import BackupSettings from "@/views/admin/BackupView.vue";
@@ -10699,6 +10785,7 @@ const registrationEmailSuffixWhitelistTags = ref<string[]>([]);
 const registrationEmailSuffixWhitelistDraft = ref("");
 const forwardedClientIpHeaderDraft = ref("");
 const tablePageSizeOptionsInput = ref("10, 20, 50, 100");
+const frontendUrlAllowlistInput = ref("");
 
 // Admin API Key 状态
 const adminApiKeyLoading = ref(true);
@@ -11253,6 +11340,7 @@ type SettingsForm = Omit<
   api_key_multi_group_enabled: boolean;
   catfk_enabled: boolean;
   sidebar_hidden_menu_items: string[];
+  paofu_ops_enabled: boolean;
   api_key_group_quality_routing_enabled: boolean;
   api_key_group_failover_enabled: boolean;
   channel_monitor_hide_throughput: boolean;
@@ -11260,6 +11348,7 @@ type SettingsForm = Omit<
   channel_monitor_hide_user_ranking: boolean;
   model_plaza_mode: ModelPlazaMode;
   model_plaza_performance_enabled: boolean;
+  model_plaza_scores_enabled: boolean;
   smtp_password: string;
   resend_api_key: string;
   turnstile_secret_key: string;
@@ -11319,6 +11408,7 @@ const channelMonitorModes = ['v1', 'v2', 'v3'] as const
 const modelPlazaModes = ['v1', 'v2'] as const
 let loadedModelPlazaMode: ModelPlazaMode = 'v1'
 let loadedPlazaPerformance = false
+let loadedPlazaScores = true
 let loadedPlazaCurrency = defaultPlazaCurrencySettings()
 
 function applyModelPlazaSettings(settings: SystemSettings) {
@@ -11326,6 +11416,8 @@ function applyModelPlazaSettings(settings: SystemSettings) {
   form.model_plaza_mode = loadedModelPlazaMode
   loadedPlazaPerformance = settings.model_plaza_performance_enabled === true
   form.model_plaza_performance_enabled = loadedPlazaPerformance
+  loadedPlazaScores = settings.model_plaza_scores_enabled !== false
+  form.model_plaza_scores_enabled = loadedPlazaScores
   loadedPlazaCurrency = settings.model_plaza_currency ?? defaultPlazaCurrencySettings()
 }
 
@@ -11343,6 +11435,7 @@ function platformQuotaRows(map: DefaultPlatformQuotasMap | undefined): string[] 
   return listPlatformIds().filter((platform) => !!map?.[platform]);
 }
 
+const liandong = ref(createLiandongForm());
 const form = reactive<SettingsForm>({
   excel_bps_enabled: true,
   prism_browser_enabled: false,
@@ -11441,6 +11534,7 @@ const form = reactive<SettingsForm>({
     description: string;
   }>,
   frontend_url: "",
+  frontend_url_allowlist: [],
   smtp_host: "",
   email_provider: "smtp",
   resend_api_key: "",
@@ -11678,6 +11772,7 @@ const form = reactive<SettingsForm>({
   model_plaza_enabled: false,
   model_plaza_mode: 'v1',
   model_plaza_performance_enabled: false,
+  model_plaza_scores_enabled: true,
   model_plaza_require_auth: false,
   model_plaza_description: '',
   model_plaza_usd_to_cny_rate: 7,
@@ -11714,6 +11809,7 @@ const form = reactive<SettingsForm>({
   usage_show_upstream_response_model_to_users: false,
   sidebar_hidden_menu_items: [] as string[],
   smart_ops_hidden_menu_items: [...DEFAULT_SMART_OPS_HIDDEN_MENU_ITEMS],
+  paofu_ops_enabled: false,
   request_capture_enabled: false,
   request_capture_quota_mib: 1024,
   request_capture_retention_days: 7,
@@ -12062,15 +12158,16 @@ async function testWebSearchProvider() {
 
 async function loadWebSearchConfig() {
   try {
-    const [resp, proxiesResp] = await Promise.all([
+    const [resp] = await Promise.all([
       adminAPI.settings.getWebSearchEmulationConfig(),
-      adminAPI.proxies.list().catch(() => ({ items: [] as Proxy[] })),
+      adminAPI.proxies.getAll().then(proxies => {
+        webSearchProxies.value = proxies;
+      }).catch(() => { webSearchProxies.value = []; }),
     ]);
     if (resp) {
       webSearchConfig.enabled = resp.enabled || false;
       webSearchConfig.providers = resp.providers || [];
     }
-    webSearchProxies.value = proxiesResp.items || [];
   } catch (err: unknown) {
     // 404 is expected when config hasn't been created yet; show error for other failures
     const status = (err as { status?: number })?.status;
@@ -12336,6 +12433,67 @@ function handleForwardedClientIpHeaderPaste(event: ClipboardEvent) {
   if (error) {
     showForwardedClientIpHeaderError(error);
   }
+}
+
+function formatFrontendUrlAllowlist(urls: string[] | null | undefined): string {
+  if (!Array.isArray(urls)) {
+    return "";
+  }
+  return urls
+    .map((entry) => String(entry || "").trim())
+    .filter((entry) => entry.length > 0)
+    .join("\n");
+}
+
+function parseFrontendUrlAllowlist(
+  raw: string,
+): { urls: string[]; invalidEntry: string | null } {
+  const urls: string[] = [];
+  const seen = new Set<string>();
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      continue;
+    }
+    if (trimmed.includes("#") || trimmed.includes("?") || /\s/.test(trimmed)) {
+      return { urls: [], invalidEntry: trimmed };
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      return { urls: [], invalidEntry: trimmed };
+    }
+    if (
+      (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+      !parsed.hostname
+    ) {
+      return { urls: [], invalidEntry: trimmed };
+    }
+    const schemeSepIdx = trimmed.indexOf("://");
+    const afterScheme =
+      schemeSepIdx >= 0 ? trimmed.slice(schemeSepIdx + 3) : "";
+    const authority = afterScheme.split(/[/?#]/)[0] || "";
+    if (
+      !authority ||
+      authority.includes("@") ||
+      authority.includes("*") ||
+      authority.includes("%") ||
+      authority.endsWith(":") ||
+      parsed.username !== "" ||
+      parsed.password !== "" ||
+      parsed.search !== "" ||
+      parsed.hash !== ""
+    ) {
+      return { urls: [], invalidEntry: trimmed };
+    }
+    const normalized = trimmed.replace(/\/+$/, "");
+    if (!seen.has(normalized)) {
+      seen.add(normalized);
+      urls.push(normalized);
+    }
+  }
+  return { urls, invalidEntry: null };
 }
 
 // Quota notify email helpers
@@ -12747,12 +12905,13 @@ async function loadSettings() {
   loadFailed.value = false;
   try {
     const settings = await adminAPI.settings.getSettings();
+    liandong.value = createLiandongForm(settings);
     savedPaymentFeeRate.value = settings.payment_recharge_fee_rate ?? 0;
     settings.payment_load_balance_strategy =
       settings.payment_load_balance_strategy || "round-robin";
     // Only assign non-null values from backend (null means unconfigured, keep defaults)
     for (const [key, value] of Object.entries(settings)) {
-      if (!key.startsWith("openai_codex_ticket_") && value !== null && value !== undefined) {
+      if (!key.startsWith("liandong_") && !key.startsWith("openai_codex_ticket_") && value !== null && value !== undefined) {
         (form as Record<string, unknown>)[key] = value;
       }
     }
@@ -12761,6 +12920,7 @@ async function loadSettings() {
     // ticket card bindings, so restore the default shape when it is absent.
     form.support_ticket_config.ai_review ??= { enabled: false, group_id: 0, model: '' };
     form.sidebar_hidden_menu_items = settings.sidebar_hidden_menu_items ?? [];
+    form.paofu_ops_enabled = settings.paofu_ops_enabled === true;
     form.smart_ops_hidden_menu_items = [...(settings.smart_ops_hidden_menu_items ?? DEFAULT_SMART_OPS_HIDDEN_MENU_ITEMS)];
     savedBalanceMergeEnabled = !!settings.balance_merge_settlement_enabled;
     balanceMergeUserIDsText.value = (settings.balance_merge_settlement_user_ids ?? []).join(", ");
@@ -12849,6 +13009,12 @@ async function loadSettings() {
       settings.forwarded_client_ip_headers,
     );
     forwardedClientIpHeaderDraft.value = "";
+    form.frontend_url_allowlist = Array.isArray(settings.frontend_url_allowlist)
+      ? [...settings.frontend_url_allowlist]
+      : [];
+    frontendUrlAllowlistInput.value = formatFrontendUrlAllowlist(
+      form.frontend_url_allowlist,
+    );
     tablePageSizeOptionsInput.value = formatTablePageSizeOptions(
       Array.isArray(settings.table_page_size_options)
         ? settings.table_page_size_options
@@ -13303,6 +13469,18 @@ async function saveSettings() {
     // Optional URL fields: auto-clear invalid values so they don't cause backend 400 errors
     if (!isValidHttpUrl(form.frontend_url)) form.frontend_url = "";
     if (!isValidHttpUrl(form.doc_url)) form.doc_url = "";
+    const parsedFrontendUrlAllowlist = parseFrontendUrlAllowlist(
+      frontendUrlAllowlistInput.value,
+    );
+    if (parsedFrontendUrlAllowlist.invalidEntry) {
+      appStore.showError(
+        t("admin.settings.registration.frontendUrlAllowlistInvalid", {
+          url: parsedFrontendUrlAllowlist.invalidEntry,
+        }),
+      );
+      return;
+    }
+    form.frontend_url_allowlist = parsedFrontendUrlAllowlist.urls;
     syncWeChatConnectMode();
     const wechatStoredMode = deriveWeChatConnectStoredMode(
       form.wechat_connect_open_enabled,
@@ -13386,6 +13564,7 @@ async function saveSettings() {
       })),
       custom_endpoints: form.custom_endpoints,
       frontend_url: form.frontend_url,
+      frontend_url_allowlist: form.frontend_url_allowlist,
       smtp_host: form.smtp_host,
       smtp_port: form.smtp_port,
       smtp_username: form.smtp_username,
@@ -13576,6 +13755,7 @@ async function saveSettings() {
         codexWhitelistRows.value,
       ),
       // Payment configuration
+      ...liandongPayload(liandong.value),
       catfk_enabled: form.catfk_enabled,
       catfk_shop_url: form.catfk_shop_url,
       payment_enabled: form.payment_enabled,
@@ -13727,6 +13907,7 @@ async function saveSettings() {
       usage_show_upstream_response_model_to_users: form.usage_show_upstream_response_model_to_users,
       sidebar_hidden_menu_items: form.sidebar_hidden_menu_items,
       smart_ops_hidden_menu_items: form.smart_ops_hidden_menu_items,
+      paofu_ops_enabled: form.paofu_ops_enabled,
       request_capture_enabled: form.request_capture_enabled,
       request_capture_quota_mib: form.request_capture_quota_mib,
       request_capture_retention_days: form.request_capture_retention_days,
@@ -13752,6 +13933,10 @@ async function saveSettings() {
     if (form.model_plaza_enabled && form.model_plaza_mode === 'v2' &&
         form.model_plaza_performance_enabled !== loadedPlazaPerformance) {
       payload.model_plaza_performance_enabled = form.model_plaza_performance_enabled;
+    }
+    if (form.model_plaza_enabled && form.model_plaza_mode === 'v2' &&
+        form.model_plaza_scores_enabled !== loadedPlazaScores) {
+      payload.model_plaza_scores_enabled = form.model_plaza_scores_enabled;
     }
 
     // 仅当 openai_fast_policy_settings 已成功从后端加载时才回写，
@@ -13816,10 +14001,13 @@ async function saveSettings() {
     const updated = await settingsStepUp.run(() =>
       adminAPI.settings.updateSettings(payload),
     );
+    liandong.value = createLiandongForm(updated);
     savedBalanceMergeEnabled = !!updated.balance_merge_settlement_enabled;
     balanceMergeUserIDsText.value = (updated.balance_merge_settlement_user_ids ?? []).join(", ");
     savedPaymentFeeRate.value = updated.payment_recharge_fee_rate ?? savedPaymentFeeRate.value;
     adminSettingsStore.sidebarHiddenMenuItems = updated.sidebar_hidden_menu_items ?? [];
+    adminSettingsStore.paofuOpsEnabled = updated.paofu_ops_enabled === true;
+    form.paofu_ops_enabled = adminSettingsStore.paofuOpsEnabled;
     adminSettingsStore.smartOpsHiddenMenuItems = [...(updated.smart_ops_hidden_menu_items ?? DEFAULT_SMART_OPS_HIDDEN_MENU_ITEMS)];
     for (const [key, value] of Object.entries(updated)) {
       if (key === "openai_fast_policy_settings") continue;
@@ -13847,6 +14035,12 @@ async function saveSettings() {
       updated.forwarded_client_ip_headers,
     );
     forwardedClientIpHeaderDraft.value = "";
+    form.frontend_url_allowlist = Array.isArray(updated.frontend_url_allowlist)
+      ? [...updated.frontend_url_allowlist]
+      : [];
+    frontendUrlAllowlistInput.value = formatFrontendUrlAllowlist(
+      form.frontend_url_allowlist,
+    );
     tablePageSizeOptionsInput.value = formatTablePageSizeOptions(
       Array.isArray(updated.table_page_size_options)
         ? updated.table_page_size_options

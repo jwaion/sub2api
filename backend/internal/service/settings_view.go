@@ -29,6 +29,7 @@ type SystemSettings struct {
 	PromoCodeEnabled                    bool
 	PasswordResetEnabled                bool
 	FrontendURL                         string
+	FrontendURLAllowlist                []string
 	InvitationCodeEnabled               bool
 	TotpEnabled                         bool // TOTP 双因素认证
 	PasskeyEnabled                      bool // Passkey 登录
@@ -169,23 +170,34 @@ type SystemSettings struct {
 	GoogleOAuthRedirectURL            string
 	GoogleOAuthFrontendRedirectURL    string
 
-	SiteName                    string
-	SiteLogo                    string
-	SiteSubtitle                string
-	APIBaseURL                  string
-	ContactInfo                 string
-	DocURL                      string
-	HomeContent                 string
-	CompactHomeEnabled          bool
-	HideCcsImportButton         bool
-	PurchaseSubscriptionEnabled bool
-	PurchaseSubscriptionURL     string
-	TableDefaultPageSize        int
-	TablePageSizeOptions        []int
-	CatfkEnabled                bool
-	CatfkShopURL                string
-	CustomMenuItems             string // JSON array of custom menu items
-	CustomEndpoints             string // JSON array of custom endpoints
+	SiteName                         string
+	SiteLogo                         string
+	SiteSubtitle                     string
+	APIBaseURL                       string
+	ContactInfo                      string
+	DocURL                           string
+	HomeContent                      string
+	CompactHomeEnabled               bool
+	HideCcsImportButton              bool
+	PurchaseSubscriptionEnabled      bool
+	PurchaseSubscriptionURL          string
+	TableDefaultPageSize             int
+	TablePageSizeOptions             []int
+	CatfkEnabled                     bool
+	CatfkShopURL                     string
+	LiandongEnabled                  bool
+	LiandongDisplayName              string
+	LiandongShopURL                  string
+	LiandongMerchantToken            string
+	LiandongMerchantTokenConfigured  bool
+	LiandongMerchantCookie           string
+	LiandongMerchantCookieConfigured bool
+	LiandongProxyID                  int64
+	LiandongProxyURL                 string
+	LiandongGoodsMap                 string
+	LiandongSyncPricing              bool
+	CustomMenuItems                  string // JSON array of custom menu items
+	CustomEndpoints                  string // JSON array of custom endpoints
 
 	DefaultConcurrency                int
 	DefaultBalance                    float64
@@ -268,6 +280,7 @@ type SystemSettings struct {
 	ModelPlazaMode               string                     `json:"model_plaza_mode"`
 	ModelPlazaRequireAuth        bool                       `json:"model_plaza_require_auth"`
 	ModelPlazaPerformanceEnabled bool                       `json:"model_plaza_performance_enabled"`
+	ModelPlazaScoresEnabled      bool                       `json:"model_plaza_scores_enabled"`
 	ModelPlazaDescription        string                     `json:"model_plaza_description"`
 	ModelPlazaUSDToCNYRate       float64                    `json:"model_plaza_usd_to_cny_rate"`
 	ModelPlazaCurrency           ModelPlazaCurrencySettings `json:"model_plaza_currency"`
@@ -391,6 +404,7 @@ type SystemSettings struct {
 	RequestCaptureEnabled       bool
 	RequestCaptureQuotaMiB      int64
 	RequestCaptureRetentionDays int
+	PaofuOpsEnabled             bool
 	// 使用详情中长上下文计费 x2 徽标的展示开关（默认开启）
 	ExcelBPSImageMode                     string
 	UsageShowLongContextBadge             bool

@@ -152,6 +152,7 @@ func ClearOpsUpstreamEndpoint(c *gin.Context) {
 		return
 	}
 	c.Set(OpsUpstreamEndpointKey, "")
+	clearRoutedUpstreamEndpoint(c)
 }
 
 // SetOpsUpstreamRequestTarget snapshots the actual outbound request target and

@@ -89,6 +89,15 @@ func (s *SettingService) InitializeDefaultSettings(ctx context.Context) error {
 		SettingKeyTablePageSizeOptions:                      "[10,20,50,100]",
 		SettingKeyCatfkEnabled:                              "false",
 		SettingKeyCatfkShopURL:                              "",
+		SettingKeyLiandongEnabled:                           "false",
+		SettingKeyLiandongDisplayName:                       "",
+		SettingKeyLiandongShopURL:                           "",
+		SettingKeyLiandongMerchantToken:                     "",
+		SettingKeyLiandongMerchantCookie:                    "",
+		SettingKeyLiandongProxyID:                           "0",
+		SettingKeyLiandongProxyURL:                          "",
+		SettingKeyLiandongGoodsMap:                          "[]",
+		SettingKeyLiandongSyncPricing:                       "false",
 		SettingKeyCustomMenuItems:                           "[]",
 		SettingKeyCustomEndpoints:                           "[]",
 		SettingKeyWeChatConnectEnabled:                      "false",
@@ -244,6 +253,7 @@ func (s *SettingService) InitializeDefaultSettings(ctx context.Context) error {
 		SettingKeyModelPlazaMode:               ModelPlazaModeV1,
 		SettingKeyModelPlazaRequireAuth:        "false",
 		SettingKeyModelPlazaPerformanceEnabled: "false",
+		SettingKeyModelPlazaScoresEnabled:      "true",
 		SettingKeyModelPlazaDescription:        "",
 		SettingKeyModelPlazaUSDToCNYRate:       strconv.FormatFloat(defaultModelPlazaUSDToCNYRate, 'f', -1, 64),
 		SettingKeyPluginManagementEnabled:      "false",
@@ -360,6 +370,21 @@ func parseForwardedClientIPHeadersSetting(value string) ([]string, error) {
 	return normalized, nil
 }
 
+func parseFrontendURLAllowlistSetting(value string) ([]string, error) {
+	var urls []string
+	if err := json.Unmarshal([]byte(value), &urls); err != nil {
+		return nil, fmt.Errorf("parse frontend_url_allowlist: %w", err)
+	}
+	if urls == nil {
+		return nil, fmt.Errorf("parse frontend_url_allowlist: value must be a JSON array")
+	}
+	normalized, err := config.NormalizeFrontendURLAllowlist(urls)
+	if err != nil {
+		return nil, fmt.Errorf("parse frontend_url_allowlist: %w", err)
+	}
+	return normalized, nil
+}
+
 // parseSettings 解析设置到结构体
 func (s *SettingService) parseSettings(settings map[string]string) *SystemSettings {
 	emailVerifyEnabled := settings[SettingKeyEmailVerifyEnabled] == "true"
@@ -388,6 +413,19 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 			forwardedClientIPHeaders = parsed
 		}
 	}
+	frontendURLAllowlist := []string{}
+	if value, ok := settings[SettingKeyFrontendURLAllowlist]; ok && strings.TrimSpace(value) != "" {
+		parsed, err := parseFrontendURLAllowlistSetting(value)
+		if err != nil {
+			slog.Warn("invalid persisted frontend_url_allowlist; ignoring persisted value", "error", err)
+		} else {
+			frontendURLAllowlist = parsed
+		}
+	} else if s != nil && s.cfg != nil && len(s.cfg.Server.FrontendURLAllowlist) > 0 {
+		if parsed, err := config.NormalizeFrontendURLAllowlist(s.cfg.Server.FrontendURLAllowlist); err == nil {
+			frontendURLAllowlist = parsed
+		}
+	}
 	result := &SystemSettings{
 		RegistrationEnabled:                    settings[SettingKeyRegistrationEnabled] == "true",
 		emailCodeProtectionRaw:                 settings[SettingKeyEmailCodeProtection],
@@ -401,6 +439,7 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 		PromoCodeEnabled:                       settings[SettingKeyPromoCodeEnabled] != "false", // 默认启用
 		PasswordResetEnabled:                   emailVerifyEnabled && settings[SettingKeyPasswordResetEnabled] == "true",
 		FrontendURL:                            settings[SettingKeyFrontendURL],
+		FrontendURLAllowlist:                   frontendURLAllowlist,
 		InvitationCodeEnabled:                  settings[SettingKeyInvitationCodeEnabled] == "true",
 		TotpEnabled:                            settings[SettingKeyTotpEnabled] == "true",
 		PasskeyEnabled:                         s.passkeySettingEnabled(settings),
@@ -451,6 +490,16 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 		PurchaseSubscriptionURL:                strings.TrimSpace(settings[SettingKeyPurchaseSubscriptionURL]),
 		CatfkEnabled:                           settings[SettingKeyCatfkEnabled] == "true",
 		CatfkShopURL:                           settings[SettingKeyCatfkShopURL],
+		LiandongEnabled:                        settings[SettingKeyLiandongEnabled] == "true",
+		LiandongDisplayName:                    strings.TrimSpace(settings[SettingKeyLiandongDisplayName]),
+		LiandongShopURL:                        strings.TrimSpace(settings[SettingKeyLiandongShopURL]),
+		LiandongMerchantToken:                  strings.TrimSpace(settings[SettingKeyLiandongMerchantToken]),
+		LiandongMerchantTokenConfigured:        strings.TrimSpace(settings[SettingKeyLiandongMerchantToken]) != "",
+		LiandongMerchantCookie:                 strings.TrimSpace(settings[SettingKeyLiandongMerchantCookie]),
+		LiandongMerchantCookieConfigured:       strings.TrimSpace(settings[SettingKeyLiandongMerchantCookie]) != "",
+		LiandongProxyURL:                       strings.TrimSpace(settings[SettingKeyLiandongProxyURL]),
+		LiandongGoodsMap:                       strings.TrimSpace(settings[SettingKeyLiandongGoodsMap]),
+		LiandongSyncPricing:                    settings[SettingKeyLiandongSyncPricing] == "true",
 		CustomMenuItems:                        settings[SettingKeyCustomMenuItems],
 		CustomEndpoints:                        settings[SettingKeyCustomEndpoints],
 		BackendModeEnabled:                     settings[SettingKeyBackendModeEnabled] == "true",
@@ -459,6 +508,9 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 		settings[SettingKeyTableDefaultPageSize],
 		settings[SettingKeyTablePageSizeOptions],
 	)
+	if pid, err := strconv.ParseInt(strings.TrimSpace(settings[SettingKeyLiandongProxyID]), 10, 64); err == nil && pid > 0 {
+		result.LiandongProxyID = pid
+	}
 
 	// 解析整数类型
 	if port, err := strconv.Atoi(settings[SettingKeySMTPPort]); err == nil {
@@ -951,6 +1003,7 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 	result.ModelPlazaMode = normalizeModelPlazaMode(settings[SettingKeyModelPlazaMode])
 	result.ModelPlazaRequireAuth = settings[SettingKeyModelPlazaRequireAuth] == "true"
 	result.ModelPlazaPerformanceEnabled = settings[SettingKeyModelPlazaPerformanceEnabled] == "true"
+	result.ModelPlazaScoresEnabled = settings[SettingKeyModelPlazaScoresEnabled] != "false"
 	result.ModelPlazaDescription = settings[SettingKeyModelPlazaDescription]
 	result.ModelPlazaUSDToCNYRate = modelPlazaUSDToCNYRate(settings[SettingKeyModelPlazaUSDToCNYRate])
 	result.ModelPlazaCurrency = parseModelPlazaCurrency(settings[SettingKeyModelPlazaCurrency])
@@ -1171,6 +1224,7 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 	result.SidebarHiddenMenuItems = parseSidebarHiddenMenuItems(settings[SettingKeySidebarHiddenMenuItems], false)
 	result.SmartOpsHiddenMenuItems = parseSmartOpsHiddenMenuItems(settings[SettingKeySmartOpsHiddenMenuItems])
 	result.RequestCaptureEnabled = settings[SettingKeyRequestCaptureEnabled] == "true"
+	result.PaofuOpsEnabled = settings[SettingKeyPaofuOpsEnabled] == "true"
 	result.RequestCaptureQuotaMiB, _ = strconv.ParseInt(settings[SettingKeyRequestCaptureQuotaMiB], 10, 64)
 	if result.RequestCaptureQuotaMiB <= 0 {
 		result.RequestCaptureQuotaMiB = 1024

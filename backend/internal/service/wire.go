@@ -573,6 +573,9 @@ func ProvideConcurrencyService(cache ConcurrencyCache, accountRepo AccountReposi
 	if snapshot != nil && snapshot.localSnapshotReader != nil {
 		svc.performancePauses = localPerformancePauseReader{reader: snapshot.localSnapshotReader}
 		svc.SetUpstreamPoolAccountReader(localPoolReader{reader: snapshot.localSnapshotReader})
+	} else if limits, ok := accountRepo.(ProviderLimitReader); ok {
+		// A regional node has neither the provider table nor the shared counters.
+		svc.SetProviderLimitReader(limits)
 	}
 	if runtime, ok := cache.(interface{ RunRegionalRuntime(context.Context) }); ok {
 		go runtime.RunRegionalRuntime(svc.apiKeyQueueStopContext())
@@ -1150,7 +1153,7 @@ var ProviderSet = wire.NewSet(
 	NewProxyService,
 	NewLotteryService,
 	ProvideRedeemService,
-	NewCatfkService,
+	ProvideCatfkService,
 	NewPromoService,
 	ProvideUsageService,
 	NewDashboardService,
@@ -1270,6 +1273,7 @@ var ProviderSet = wire.NewSet(
 	ProvidePublicTransitService,
 	NewModelPricingResolver,
 	NewModelPlazaPerformanceService,
+	NewCustomUpstreamService,
 	NewModelPlazaService,
 	ProvideContentModerationService,
 	NewAffiliateService,

@@ -232,6 +232,7 @@ const (
 type ConcurrencyService struct {
 	cache                ConcurrencyCache
 	upstreamPoolAccounts UpstreamPoolAccountReader
+	providerLimits       *providerLimits
 	performancePauses    PerformancePauseReader
 
 	accountLoadCacheTTL atomic.Int64
@@ -406,9 +407,8 @@ func (s *ConcurrencyService) AcquireAccountSlot(ctx context.Context, accountID i
 		}
 	}
 	// If maxConcurrency is 0 or negative, no limit
-	// A stale scheduler snapshot may still carry the concurrency from before an
-	// AI action. Recheck the shared authority before admitting a new slot; never
-	// enlarge a caller's stricter bound or interrupt an already-held request.
+	// Recheck live controls before granting a slot to a stale or queued
+	// candidate, without enlarging its limit or interrupting an existing slot.
 	if reader, ok := s.performancePauses.(interface {
 		AIOpsRuntime(context.Context, []int64) (map[int64]AIOpsRuntime, error)
 	}); ok {
@@ -417,7 +417,7 @@ func (s *ConcurrencyService) AcquireAccountSlot(ctx context.Context, accountID i
 			return nil, err
 		}
 		if current, exists := runtime[accountID]; exists {
-			if current.Paused {
+			if current.Paused || current.ProviderHeld {
 				return &AcquireResult{Acquired: false}, nil
 			}
 			if current.Concurrency > 0 && (maxConcurrency <= 0 || current.Concurrency < maxConcurrency) {
@@ -426,7 +426,7 @@ func (s *ConcurrencyService) AcquireAccountSlot(ctx context.Context, accountID i
 		}
 	}
 	// Runtime checks above must not hold a second database connection.
-	return s.acquireAfterRuntimeChecks(ctx, accountID, maxConcurrency)
+	return s.acquireWithinProvider(ctx, accountID, maxConcurrency)
 }
 
 func (s *ConcurrencyService) acquireIndependentAccountSlot(ctx context.Context, accountID int64, maxConcurrency int) (*AcquireResult, error) {
@@ -809,7 +809,12 @@ func (s *ConcurrencyService) fetchAccountsLoadBatch(ctx context.Context, account
 	}
 	redisCtx, cancel := context.WithTimeout(baseCtx, accountLoadBatchFetchTimeout)
 	defer cancel()
-	return s.cache.GetAccountsLoadBatch(redisCtx, accounts)
+	loads, err := s.cache.GetAccountsLoadBatch(redisCtx, accounts)
+	if err != nil {
+		return nil, err
+	}
+	s.raiseLoadsToProvider(redisCtx, loads)
+	return loads, nil
 }
 
 func (s *ConcurrencyService) getCachedAccountLoadBatch(key string, now time.Time) (map[int64]*AccountLoadInfo, bool) {

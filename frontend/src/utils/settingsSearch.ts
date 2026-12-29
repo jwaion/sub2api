@@ -20,6 +20,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { tab: 'security', id: 'admin-api-key', titleKey: 'admin.settings.adminApiKey.title' },
   { tab: 'gateway', id: 'overload-cooldown', titleKey: 'admin.settings.overloadCooldown.title' },
   { tab: 'gateway', id: 'rate-limit429cooldown', titleKey: 'admin.settings.rateLimit429Cooldown.title' },
+  { tab: 'gateway', id: 'request-failover', titleKey: 'admin.settings.requestFailover.title', keywordKeys: ['admin.settings.requestFailover.timeoutTitle', 'admin.settings.requestFailover.description'] },
   { tab: 'gateway', id: 'openai-response-header-timeout', titleKey: 'admin.settings.openaiResponseHeaderTimeout.title' },
   { tab: 'gateway', id: 'openai-websocket-ingress', titleKey: 'admin.settings.openaiWebSocketIngress.title', keywordKeys: ['admin.settings.openaiWebSocketIngress.description'] },
   { tab: 'gateway', id: 'stream-timeout', titleKey: 'admin.settings.streamTimeout.title' },
@@ -85,7 +86,7 @@ export function settingsSearchItems(t: (key: string) => string, locale: string, 
       keywords: [
         section.titleKey, ...(section.title ?? []), ...(section.keywordKeys ?? []).map(key => t(key)),
         ...(section.id === 'features-model-plaza' && plazaMode === 'v2'
-          ? [t('admin.settings.features.modelPlaza.performance'), t('admin.settings.features.modelPlaza.performanceHint')]
+          ? ['performance', 'performanceHint', 'scores', 'scoresHint'].map(key => t('admin.settings.features.modelPlaza.' + key))
           : [])
       ].filter(Boolean).join(' ')
     }))
@@ -93,7 +94,7 @@ export function settingsSearchItems(t: (key: string) => string, locale: string, 
   const translate = (text: SettingsField['label']) => typeof text === 'string' ? t(text) : text[locale.startsWith('zh') ? 0 : 1]
   const panels = new Map<string, SearchNavItem>()
   for (const field of fields) {
-    if (field.id === 'features.modelPlaza.performance' && plazaMode !== 'v2') continue
+    if (['features.modelPlaza.performance', 'features.modelPlaza.scores'].includes(field.id ?? '') && plazaMode !== 'v2') continue
     if (field.id === 'features.modelPlaza.officialCurrency' && plazaMode === 'v2') continue
     const tab = tabs.find(item => item.path === `/admin/settings?tab=${field.tab}`)
     if (!tab) continue

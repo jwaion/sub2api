@@ -23,7 +23,9 @@ describe('NewFeatureBadge', () => {
 
 
   it.each([
+    ['Web chat workspace', NEW_FEATURE_NOTICES.webChat],
     ['Settings field search', NEW_FEATURE_NOTICES.settingsFieldSearch],
+    ['Account probe monitor', NEW_FEATURE_NOTICES.accountProbeMonitor],
     ['Anthropic Beta allowlists', NEW_FEATURE_NOTICES.betaPolicyAllowlists],
     ['Pelican self tests', NEW_FEATURE_NOTICES.pelicanSelfTests],
     ['Channel funds ledger', NEW_FEATURE_NOTICES.fundsLedger],
@@ -36,6 +38,7 @@ describe('NewFeatureBadge', () => {
     ['Codex video audio', NEW_FEATURE_NOTICES.codexVideoReadAudio],
     ['company teams and white label subsites', NEW_FEATURE_NOTICES.companyCollaboration],
     ['subsite owner console', NEW_FEATURE_NOTICES.subsiteConsole],
+    ['subsite owner announcements', NEW_FEATURE_NOTICES.subsiteAnnouncements],
     ['Announcement subsite audience', NEW_FEATURE_NOTICES.announcementSubsites],
     ["Ollama Cloud", NEW_FEATURE_NOTICES.ollamaCloudPlatform],
     ["Composite account pool", NEW_FEATURE_NOTICES.compositeAccountPool],
@@ -85,6 +88,7 @@ describe('NewFeatureBadge', () => {
     ['Rolling restart', NEW_FEATURE_NOTICES.rollingRestart],
     ['BPS account search', NEW_FEATURE_NOTICES.bpsAccountSearch],
     ['mature providers', NEW_FEATURE_NOTICES.matureProviders],
+    ['provider shared concurrency', NEW_FEATURE_NOTICES.providerSharedConcurrency],
     ['provider key import', NEW_FEATURE_NOTICES.matureProviderImport],
     ['QQ community', NEW_FEATURE_NOTICES.qqCommunity],
     ['QQ reward coupons', NEW_FEATURE_NOTICES.qqRewardCoupons],
@@ -107,6 +111,7 @@ describe('NewFeatureBadge', () => {
     ['VIP automatic credit email', NEW_FEATURE_NOTICES.vipAutoCreditEmail],
     ['priority account performance', NEW_FEATURE_NOTICES.priorityAccountPerformance],
     ['priority cache weight', NEW_FEATURE_NOTICES.priorityCacheWeight],
+    ['priority performance scope', NEW_FEATURE_NOTICES.priorityPerformanceScope],
     ['dashboard account concurrency', NEW_FEATURE_NOTICES.dashboardAccountConcurrency],
     ['key risk', NEW_FEATURE_NOTICES.keyRisk],
     ['key source restrictions', NEW_FEATURE_NOTICES.keyRiskSources],
@@ -116,6 +121,7 @@ describe('NewFeatureBadge', () => {
     ['Mistral budget usage', NEW_FEATURE_NOTICES.mistralBudgetUsage],
     ['Qwen platform', NEW_FEATURE_NOTICES.qwenPlatform],
     ['image header timeout groups', NEW_FEATURE_NOTICES.openaiImageHeaderTimeoutGroups],
+    ['request failover', NEW_FEATURE_NOTICES.requestFailover],
     ['provider profit reconciliation', NEW_FEATURE_NOTICES.providerProfit],
     ['profit operations time ranges', NEW_FEATURE_NOTICES.profitOperationsTimeRanges],
     ['quality retest rest', NEW_FEATURE_NOTICES.qualityRetestRest],

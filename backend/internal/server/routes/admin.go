@@ -47,6 +47,11 @@ func RegisterAdminRoutes(
 	admin.Use(h.Admin.Account.InitialOAuthProxyGuard)
 	if h.Supplier != nil {
 		admin.GET("/suppliers", h.Supplier.AdminList)
+		admin.GET("/supplier-invite", h.Supplier.AdminInvite)
+		admin.GET("/supplier-board", h.Supplier.AdminBoard)
+		admin.GET("/supplier-settings", h.Supplier.AdminSettings)
+		admin.PUT("/supplier-settings", gin.HandlerFunc(stepUpAuth), h.Supplier.AdminSaveSettings)
+		admin.POST("/supplier-invite/regenerate", gin.HandlerFunc(stepUpAuth), h.Supplier.AdminInvite)
 		admin.POST("/suppliers", h.Supplier.AdminCreate)
 		admin.GET("/suppliers/:id", h.Supplier.AdminGet)
 		admin.PUT("/suppliers/:id", gin.HandlerFunc(stepUpAuth), h.Supplier.AdminUpdate)
@@ -100,6 +105,10 @@ func RegisterAdminRoutes(
 		admin.GET("/serverless", h.Admin.Setting.GetServerless)
 		admin.PUT("/serverless", h.Admin.Setting.SaveServerless)
 		admin.POST("/serverless/pods/:id/probe", h.Admin.Setting.ProbeServerless)
+		if h.Catfk != nil {
+			admin.POST("/liandong/probe", h.Catfk.AdminLiandongProbe)
+			admin.POST("/liandong/sync-pricing", h.Catfk.AdminLiandongSyncPricing)
+		}
 		// 部署与运营合规确认
 		registerAdminComplianceRoutes(admin, h)
 
@@ -515,6 +524,8 @@ func registerAccountRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAu
 		accounts.GET("/opencode-go-usage/settings", h.Admin.Account.GetOpenCodeGoUsageSettings)
 		accounts.PUT("/opencode-go-usage/settings", h.Admin.Account.UpdateOpenCodeGoUsageSettings)
 		accounts.GET("/:id", h.Admin.Account.GetByID)
+		accounts.GET("/:id/claude/reset-credits", h.Admin.Account.ClaudeResetCredits)
+		accounts.POST("/:id/claude/reset-credits/redeem", h.Admin.Account.RedeemClaudeResetCredit)
 		accounts.GET("/:id/anti-distillation", h.Admin.Account.GetAntiDistillation)
 		accounts.PUT("/:id/anti-distillation", h.Admin.Account.SaveAntiDistillation)
 		if h.Admin.OpenAIOAuthReauth != nil {
@@ -575,6 +586,7 @@ func registerAccountRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAu
 		accounts.POST("/:id/pelican-test", h.Admin.Account.PelicanTest)
 		accounts.POST("/:id/modeltrace-test", h.Admin.Account.ModelTraceTest)
 		accounts.POST("/:id/persistent-probe", h.Admin.Account.PersistentProbe)
+		accounts.POST("/:id/video-read-probe", h.Admin.Account.VideoReadProbe)
 		accounts.POST("/:id/state-probe", h.Admin.Account.StateProbe)
 		accounts.POST("/:id/recover-state", h.Admin.Account.RecoverState)
 		accounts.POST("/:id/refresh", h.Admin.Account.Refresh)
@@ -857,6 +869,8 @@ func registerSettingsRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpA
 		// OpenAI/Codex 响应头超时配置
 		adminSettings.GET("/openai-response-header-timeout", h.Admin.Setting.GetOpenAIResponseHeaderTimeoutSettings)
 		adminSettings.PUT("/openai-response-header-timeout", h.Admin.Setting.UpdateOpenAIResponseHeaderTimeoutSettings)
+		adminSettings.GET("/request-failover", h.Admin.Setting.GetRequestFailoverSettings)
+		adminSettings.PUT("/request-failover", h.Admin.Setting.UpdateRequestFailoverSettings)
 		adminSettings.GET("/openai-websocket-ingress", h.Admin.Setting.GetOpenAIWebSocketIngress)
 		adminSettings.PUT("/openai-websocket-ingress", h.Admin.Setting.UpdateOpenAIWebSocketIngress)
 		adminSettings.GET("/account-performance", h.Admin.Setting.GetAccountPerformanceSettings)
@@ -1066,6 +1080,11 @@ func registerScheduledTestRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	admin.POST("/account-quality-plans/:id/ownership/restore", h.Admin.ScheduledTest.QualityOwnershipRestore)
 	admin.POST("/account-quality-plans/:id/ownership/remove-model", h.Admin.ScheduledTest.QualityOwnershipRemoveModel)
 	admin.GET("/account-quality-strict-patrol", h.Admin.ScheduledTest.GetStrictQualityPatrol)
+	admin.GET("/account-quality-probes", h.Admin.ScheduledTest.GetProbeMonitor)
+	admin.PUT("/account-quality-probes", h.Admin.ScheduledTest.UpdateProbeMonitor)
+	admin.GET("/account-quality-probes/states", h.Admin.ScheduledTest.ProbeStates)
+	admin.GET("/account-quality-probes/records/:id", h.Admin.ScheduledTest.ProbeRecords)
+	admin.POST("/account-quality-probes/deep/:id", h.Admin.ScheduledTest.TriggerProbeDeep)
 	admin.PUT("/account-quality-strict-patrol", h.Admin.ScheduledTest.UpdateStrictQualityPatrol)
 	admin.GET("/account-quality-templates", h.Admin.ScheduledTest.ListQualityTemplates)
 	admin.GET("/account-quality-presets", h.Admin.ScheduledTest.ListQualityPresets)
@@ -1175,6 +1194,13 @@ func registerChannelRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 		h.Admin.Account.SetUpstreamChannelService(h.Admin.Channel.UpstreamChannelService())
 		h.Admin.Account.SetMatureProviderCatalog(h.Admin.Channel)
 		h.Admin.Account.StartPoolJobs()
+		admin.GET("/providers/usage", h.Admin.Account.ProviderUsage)
+		admin.POST("/providers/inspect", h.Admin.Account.InspectProvider)
+		admin.GET("/providers/discover", h.Admin.Account.DiscoverProviderAccounts)
+		admin.POST("/providers/:id/accounts/import", h.Admin.Account.ImportProviderAccounts)
+		admin.PUT("/providers/:id/hold", h.Admin.Account.SetProviderHold)
+		admin.POST("/providers/:id/accounts", h.Admin.Account.AddProviderAccounts)
+		admin.DELETE("/providers/:id/accounts/:account_id", h.Admin.Account.RemoveProviderAccount)
 	}
 	admin.GET("/upstream-channels", h.Admin.Channel.ListUpstreamChannels)
 	admin.POST("/upstream-channels", h.Admin.Channel.MutateUpstreamChannel)
@@ -1204,6 +1230,17 @@ func registerChannelRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	catalog.POST("/quote", h.Admin.Channel.QuotePriceCatalog)
 	catalog.POST("/preview", h.Admin.Channel.CheckPriceCatalog)
 	catalog.POST("/apply", h.Admin.Channel.ApplyPriceCatalog)
+	upstream := h.Admin.CustomUpstream
+	admin.GET("/request-rewrites", upstream.RequestRewrites)
+	admin.PUT("/request-rewrites", upstream.SaveRequestRewrites)
+	admin.POST("/request-rewrites/preview", upstream.PreviewRequestRewrites)
+	admin.GET("/custom-apis", upstream.CustomAPIs)
+	admin.PUT("/custom-apis", upstream.SaveCustomAPIs)
+	admin.POST("/custom-apis/read", upstream.ReadCustomAPI)
+	admin.POST("/custom-apis/test", upstream.TestCustomAPI)
+	admin.GET("/custom-apis/tasks", upstream.CustomAPITasks)
+	admin.GET("/custom-apis/accounts", upstream.CustomAPIAccounts)
+	admin.PUT("/custom-apis/accounts", upstream.ChangeCustomAPIAccount)
 	channels := admin.Group("/channels")
 	{
 		channels.GET("", h.Admin.Channel.List)
