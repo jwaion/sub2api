@@ -116,3 +116,19 @@ func TestCustomAPIAccountList(t *testing.T) {
 		{ID: both.ID, Name: "both", Status: both.Status, APIs: []string{"video"}},
 	}, accounts)
 }
+
+func TestCustomAPITaskSettlementReadsOnlyTheRequestedDeletedGroup(t *testing.T) {
+	ctx := t.Context()
+	db, client := newBillingAuditDatabase(t)
+	original := mustCreateGroup(t, client, &service.Group{Name: uuid.NewString(), RateMultiplier: 0.25})
+	require.NoError(t, client.Group.DeleteOneID(original.ID).Exec(ctx))
+	tasks := NewCustomAPITaskRepository(db, client)
+	found, err := tasks.GroupForSettlement(ctx, original.ID)
+	require.NoError(t, err)
+	require.Equal(t, original.ID, found.ID)
+	require.Equal(t, 0.25, found.RateMultiplier)
+	_, err = NewGroupRepository(client, db).GetByIDLite(ctx, original.ID)
+	require.ErrorIs(t, err, service.ErrGroupNotFound)
+	_, err = tasks.GroupForSettlement(ctx, -1)
+	require.ErrorIs(t, err, service.ErrGroupNotFound)
+}

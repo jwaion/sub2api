@@ -79,6 +79,8 @@ type CustomAPITaskRepository interface {
 	Unfinished(ctx context.Context, except []string) (string, error)
 	// Key loads the key that created a task, even if it was deleted since.
 	Key(ctx context.Context, id int64) (key *APIKey, deleted bool, err error)
+	// GroupForSettlement includes soft-deleted groups only for previously accepted tasks.
+	GroupForSettlement(ctx context.Context, id int64) (*Group, error)
 	// Accounts lists the accounts that offer any custom interface.
 	Accounts(ctx context.Context) ([]CustomAPIAccount, error)
 }
@@ -176,10 +178,16 @@ func (s *CustomUpstreamService) Settlement(ctx context.Context, task *CustomAPIT
 	}
 	settled.GroupID, settled.Group = task.GroupID, nil
 	if task.GroupID != nil {
-		if settled.Group, err = s.groups.GetByID(ctx, *task.GroupID); errors.Is(err, ErrGroupNotFound) {
-			settled.Group = key.Group
-		} else if err != nil {
+		settled.Group, err = s.groups.GetByID(ctx, *task.GroupID)
+		if errors.Is(err, ErrGroupNotFound) {
+			// The key may have moved to a different group while the task was running.
+			settled.Group, err = s.tasks.GroupForSettlement(ctx, *task.GroupID)
+		}
+		if err != nil {
 			return nil, err
+		}
+		if settled.Group == nil || settled.Group.ID != *task.GroupID {
+			return nil, ErrGroupNotFound
 		}
 	}
 	var subscription *UserSubscription

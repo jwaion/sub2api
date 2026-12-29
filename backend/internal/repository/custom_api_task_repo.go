@@ -151,6 +151,10 @@ func (r *customAPITaskRepository) Key(ctx context.Context, id int64) (*service.A
 	return apiKeyEntityToService(entity), entity.DeletedAt != nil, nil
 }
 
+func (r *customAPITaskRepository) GroupForSettlement(ctx context.Context, id int64) (*service.Group, error) {
+	return NewGroupRepository(r.client, r.db).GetByIDLite(mixins.SkipSoftDelete(ctx), id)
+}
+
 func (r *customAPITaskRepository) Accounts(ctx context.Context) ([]service.CustomAPIAccount, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT id,name,status,COALESCE(credentials->>'base_url',''),credentials->'openai_capabilities'
 		FROM accounts WHERE deleted_at IS NULL AND platform='openai' AND type='apikey'
