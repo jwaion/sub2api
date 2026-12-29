@@ -191,6 +191,8 @@ func failureBelongsToSite(failure *UpstreamFailoverError) bool {
 // failoverChoice is how one gateway picks an account.
 type failoverChoice struct {
 	excluded map[int64]struct{}
+	// Retry admission belongs to one group, even without a conversation ID.
+	groupID int64
 	// conversation identifies the customer's conversation. Empty means the new
 	// session is not remembered for the next request.
 	conversation string
@@ -270,7 +272,7 @@ func (s *RequestFailover) pickAwayFromFailedSites(ctx context.Context, choice fa
 func (s *RequestFailover) retryFailedAccount(ctx context.Context, choice failoverChoice) *AccountSelectionResult {
 	s.mu.Lock()
 	failed := s.retry
-	if failed == nil || s.retryClosed || choice.pinned {
+	if failed == nil || s.retryClosed || choice.pinned || failed.choice.groupID != choice.groupID {
 		s.mu.Unlock()
 		return nil
 	}
@@ -291,6 +293,10 @@ func (s *RequestFailover) retryFailedAccount(ctx context.Context, choice failove
 }
 
 func (s *RequestFailover) begin(turn *failoverTurn) {
+	// Claude Code routing can resolve a different group while selecting.
+	if group := turn.selection.EffectiveGroup; group != nil {
+		turn.choice.groupID = group.ID
+	}
 	turn.site = relaySite(turn.account)
 	turn.selection.ReleaseFunc = nil
 	s.mu.Lock()
@@ -393,6 +399,11 @@ func (s *RequestFailover) canMoveOn(ctx context.Context, turn *failoverTurn) boo
 // firstOutputLimit returns how long the attempt may stay silent, or zero for no
 // limit.
 func (s *RequestFailover) firstOutputLimit(ctx context.Context, turn *failoverTurn, request failoverRequest) time.Duration {
+	// The Claude drain handler owns the upstream lifetime and must see every
+	// usage frame, including when the client leaves before the first header.
+	if drain, _ := ctx.Value(anthropicDrainKey{}).(*anthropicDrain); drain != nil {
+		return 0
+	}
 	if !request.stream || request.slowStart ||
 		turn.choice.pinned || turn.account.Platform == PlatformAntigravity ||
 		isControlledExperiment(ctx) || OpenAIAgentRecoveryNoReplay(ctx) || geminiCachedContentBoundFromContext(ctx) {

@@ -3026,6 +3026,7 @@ func (s *OpenAIGatewayService) SelectAccountWithSchedulerForCapability(
 	}
 	return RequestFailoverFromContext(ctx).choose(ctx, failoverChoice{
 		excluded:     excludedIDs,
+		groupID:      derefGroupID(groupID),
 		conversation: failoverConversation(groupID, sessionHash),
 		pinned:       strings.TrimSpace(previousResponseID) != "",
 		sessions:     renewedSessionStoreFrom(s.cache),

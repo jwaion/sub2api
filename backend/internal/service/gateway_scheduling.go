@@ -121,6 +121,7 @@ func (s *GatewayService) SelectAccountForModelWithEffectiveGroup(ctx context.Con
 func (s *GatewayService) SelectAccountWithLoadAwareness(ctx context.Context, groupID *int64, sessionHash string, requestedModel string, excludedIDs map[int64]struct{}, metadataUserID string, sub2apiUserID int64) (*AccountSelectionResult, error) {
 	selection, _, err := RequestFailoverFromContext(ctx).choose(ctx, failoverChoice{
 		excluded:     excludedIDs,
+		groupID:      derefGroupID(groupID),
 		conversation: failoverConversation(groupID, sessionHash),
 		pinned:       geminiCachedContentBoundFromContext(ctx),
 		sessions:     renewedSessionStoreFrom(s.cache),
