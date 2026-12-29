@@ -22,6 +22,7 @@ func TestFirstOutputPreservesMeteredOpening(t *testing.T) {
 		`{"type":"response.created","response":{"usage":{"input_tokens":3}}}`,
 		`{"choices":[{"delta":{"role":"assistant"}}],"usage":{"prompt_tokens":9}}`,
 	} {
+		require.False(t, streamEventHasOutput([]byte(opening)), "the normal first-output timer still applies")
 		stream := "data: " + opening + "\n\n" + failed
 		body := &firstOutputBody{source: io.NopCloser(strings.NewReader(stream))}
 		body.waitForOutput()

@@ -310,6 +310,13 @@ func (b *firstOutputBody) inspect(line []byte) {
 			return
 		}
 		b.started = streamEventHasOutput(value)
+		// An opening meter is not the first answer. Keep waiting for output,
+		// but preserve that meter for the relay if an error follows.
+		if !b.started && !b.keepOpening {
+			usage := gjson.GetBytes(value, "message.usage")
+			b.keepOpening = openAISSEReportedUsage(value) ||
+				(usage.Type != gjson.Null && (!usage.IsObject() || !openAISSEZeroMeters(usage, 0)))
+		}
 		// An error instead of an answer: without the opening events the relay can
 		// still tell that the customer has received nothing.
 		if b.started && !b.keepOpening && isStreamErrorEvent(value) {
@@ -348,17 +355,8 @@ func streamEventHasOutput(data []byte) bool {
 	if !event.IsObject() {
 		return true
 	}
-	// Once the provider reports usage, a timeout or a later error must not
-	// discard the opening or turn this attempt into a replay.
-	if openAISSEReportedUsage(data) {
-		return true
-	}
 	if kind := event.Get("type").String(); kind != "" {
-		if kind == "message_start" {
-			usage := event.Get("message.usage")
-			return usage.Type != gjson.Null && (!usage.IsObject() || !openAISSEZeroMeters(usage, 0))
-		}
-		return kind != "ping" && !openAIStreamEventIsMetadata(kind)
+		return kind != "ping" && kind != "message_start" && !openAIStreamEventIsMetadata(kind)
 	}
 	choices := event.Get("choices")
 	if !choices.IsArray() || event.Get("error").Exists() {
