@@ -1717,8 +1717,8 @@
         </div>
         <MatureProviderImport v-if="providerImportMode && !authStore.isObserver" :platform="form.platform" @select="providerSelection = $event" />
         <template v-if="!providerImportMode">
-        <GeminiUpstreamProtocolSettings v-if="form.platform === 'gemini'" v-model="geminiUpstreamProtocol" v-model:urls="geminiUpstreamURLs" :user-id="authStore.user?.id" />
-        <div v-if="(!isMultiProtocolPlatform || apiProtocol !== 'adaptive') && !(form.platform === 'gemini' && geminiUpstreamProtocol === 'adaptive')">
+        <GeminiUpstreamProtocolSettings v-if="form.platform === 'gemini'" v-model="geminiUpstream.protocol" v-model:urls="geminiUpstream.urls" v-model:passthrough="geminiPassthrough" :user-id="authStore.user?.id" />
+        <div v-if="(!isMultiProtocolPlatform || apiProtocol !== 'adaptive') && !(form.platform === 'gemini' && geminiUpstream.protocol === 'adaptive')">
           <label class="input-label">{{ t('admin.accounts.baseUrl') }}</label>
           <input
             v-model="apiKeyBaseUrl"
@@ -2066,7 +2066,7 @@
 
         <!-- Gemini 显式缓存上游开关：仅自定义地址的 Gemini API Key 账号 -->
         <div
-          v-if="form.platform === 'gemini' && geminiUpstreamProtocol === 'gemini' && !isOfficialGeminiBaseUrl(apiKeyBaseUrl)"
+          v-if="form.platform === 'gemini' && geminiUpstream.protocol === 'gemini' && !isOfficialGeminiBaseUrl(apiKeyBaseUrl)"
           class="border-t border-gray-200 pt-4 dark:border-dark-600"
           data-testid="explicit-cache-upstream-section"
         >
@@ -4672,7 +4672,7 @@
 
 <script setup lang="ts">
 import GeminiUpstreamProtocolSettings from './GeminiUpstreamProtocolSettings.vue'
-import { applyGeminiUpstreamProtocol, emptyGeminiProtocolURLs, type GeminiUpstreamProtocol } from '@/utils/geminiUpstreamProtocol'
+import { useGeminiUpstreamSettings } from '@/composables/useGeminiUpstreamSettings'
 
 import NativeCNPlatformsNotice from '@/components/common/NativeCNPlatformsNotice.vue'
 import QwenPlatformNotice from '@/components/common/QwenPlatformNotice.vue'
@@ -5101,8 +5101,8 @@ const autoBPSAvailable = computed(() => globalBpsEnabled.value && form.platform 
 const submitting = ref(false)
 const accountCategory = ref<'oauth-based' | 'apikey' | 'bedrock' | 'service_account'>('oauth-based') // UI selection for account category
 const addMethod = ref<AddMethod>('oauth') // For oauth-based: 'oauth' or 'setup-token'
-const geminiUpstreamProtocol = ref<GeminiUpstreamProtocol>('gemini')
-const geminiUpstreamURLs = ref(emptyGeminiProtocolURLs())
+const geminiSettings = useGeminiUpstreamSettings()
+const { state: geminiUpstream, passthrough: geminiPassthrough } = geminiSettings
 const apiKeyBaseUrl = ref('https://api.anthropic.com')
 const providerImportMode = ref(false), providerSelection = ref<ProviderSelection | null>(null)
 const apiKeyValue = ref('')
@@ -6114,6 +6114,7 @@ watch(
       anthropicAPIKeyAuthScheme.value = 'x_api_key'
       webSearchEmulationMode.value = 'default'
     }
+    geminiPassthrough.value = false
     // 请求头覆写为平台相关配置（常用头集合不同），切换平台时清空，
     // 避免上一平台的配置行被提交到新平台账号
     headerOverrideEnabled.value = false
@@ -6673,8 +6674,7 @@ const resetForm = () => {
   poolModeEnabled.value = false
   poolModeRetryCount.value = DEFAULT_POOL_MODE_RETRY_COUNT
   poolModeRetryStatusCodesInput.value = ''
-  geminiUpstreamProtocol.value = 'gemini'
-  geminiUpstreamURLs.value = emptyGeminiProtocolURLs()
+  geminiSettings.reset()
   explicitCacheUpstreamEnabled.value = false
   explicitCacheUpstreamMaxTTL.value = ''
   customErrorCodesEnabled.value = false
@@ -7366,7 +7366,7 @@ const handleSubmit = async () => {
     form.platform === 'gemini' && !isOfficialGeminiBaseUrl(apiKeyBaseUrl.value) && explicitCacheUpstreamEnabled.value,
     explicitCacheUpstreamMaxTTL.value
   )
-  if (form.platform === 'gemini') applyGeminiUpstreamProtocol(credentials, geminiUpstreamProtocol.value, geminiUpstreamURLs.value, apiKeyBaseUrl.value)
+  if (form.platform === 'gemini') geminiSettings.applyCredentials(credentials, apiKeyBaseUrl.value)
 
   // Add custom error codes if enabled
   if (customErrorCodesEnabled.value) {
@@ -7392,8 +7392,8 @@ const handleSubmit = async () => {
   }
 
   form.credentials = credentials
-  const extra = buildAnthropicExtra(buildOpenAIExtra())
-
+  const extra = buildAnthropicExtra(buildOpenAIExtra()) ?? {}
+  if (form.platform === 'gemini') geminiSettings.applyExtra(extra)
   await doCreateAccount({
     ...form,
     concurrency: resolvedConcurrency.value,

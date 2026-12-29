@@ -54,7 +54,14 @@ func OriginalMessagesPayload(ctx context.Context) (MessagesPayload, bool) {
 }
 
 func retainMessagesPayload(req *http.Request, raw, decoded []byte, encoding string) bool {
-	if req.URL == nil || !strings.HasSuffix(req.URL.Path, "/messages") {
+	if req.URL == nil {
+		return false
+	}
+	// 保留 Gemini 原生请求的原始字节，策略检查仍读取解压后的内容。
+	path := req.URL.Path
+	action := path[strings.LastIndexAny(path, ":/")+1:]
+	gemini := strings.Contains(path, "/v1beta/models/") && (action == "generateContent" || action == "streamGenerateContent" || action == "countTokens")
+	if !gemini && !strings.HasSuffix(path, "/v1beta/interactions") && !strings.HasSuffix(path, "/messages") {
 		return false
 	}
 	if _, ok := req.Context().Value(messagesPayloadKey{}).(MessagesPayload); ok {

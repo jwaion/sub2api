@@ -10,6 +10,9 @@ import (
 // GeminiNativeAllowsDummyThoughtSignature 判断当前账号最终映射的模型是否允许使用
 // Gemini 的 dummy thoughtSignature（Claude 模型不接受该值，需保留原始签名）。
 func GeminiNativeAllowsDummyThoughtSignature(account *Account, requestedModel string, body []byte) bool {
+	if account.IsGeminiAPIKeyPassthroughEnabled() {
+		return false
+	}
 	targetModel := resolveGeminiNativeTargetModel(account, requestedModel, body)
 	if targetModel == "" {
 		targetModel = requestedModel

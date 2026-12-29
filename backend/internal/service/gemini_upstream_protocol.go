@@ -129,6 +129,11 @@ func (a *Account) resolveGeminiUpstreamProtocol(inbound string) string {
 func (a *Account) geminiNativeTransportView() *Account {
 	view := *a
 	view.Credentials = maps.Clone(a.Credentials)
+	// A native endpoint selected by adaptive routing is still a converted account view.
+	if _, exists := a.Extra[GeminiPassthroughExtraKey]; exists {
+		view.Extra = maps.Clone(a.Extra)
+		delete(view.Extra, GeminiPassthroughExtraKey)
+	}
 	view.Credentials["api_protocol"] = APIProtocolGemini
 	view.Credentials["base_url"] = a.geminiProtocolBaseURL(APIProtocolGemini)
 	return &view

@@ -56,6 +56,19 @@ func TestFilterSchedulerCredentialsKeepsGeminiExplicitCacheKeys(t *testing.T) {
 	require.NotContains(t, filtered, "service_account_json")
 }
 
+func TestSchedulerMetadataAccountKeepsGeminiPassthrough(t *testing.T) {
+	account := service.Account{
+		Platform: service.PlatformGemini, Type: service.AccountTypeAPIKey,
+		Credentials: map[string]any{"api_protocol": service.APIProtocolGemini},
+		Extra:       map[string]any{service.GeminiPassthroughExtraKey: true},
+	}
+	metadata := buildSchedulerMetadataAccount(account)
+	require.True(t, metadata.IsGeminiAPIKeyPassthroughEnabled())
+	delete(account.Extra, service.GeminiPassthroughExtraKey)
+	metadata = buildSchedulerMetadataAccount(account)
+	require.False(t, metadata.IsGeminiAPIKeyPassthroughEnabled())
+}
+
 func TestSchedulerMetadataAccountKeepsOpenAISubscriptionIdentity(t *testing.T) {
 	account := service.Account{
 		ID:       24,

@@ -45,6 +45,7 @@ export const NEW_FEATURE_NOTICES = {
   upstreamPools: 'upstream-pools-shared-capacity-v1',
   supportTicketAttachments: 'support-ticket-image-attachments-v1',
   persistentProbe: 'iq-persistent-probe-v1',
+  geminiPassthrough: 'gemini-api-key-passthrough-v1',
   geminiUpstreamProtocols: 'gemini-multiple-upstream-protocols-20261211',
   loadBalancer: 'current-site-load-balancer-controller-v1',
   loadBalancerWorkerManagement: 'load-balancer-web-maintenance-v1',

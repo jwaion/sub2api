@@ -22,6 +22,16 @@ Gemini 平台 API Key 账号可选择 `gemini`（默认）、`chat_completions`�
 
 只支持 OpenAI 协议的 Gemini 供应商可在 Gemini 平台添加 API Key 账号，选择 Chat Completions，填写该供应商地址和模型映射，再绑定 Gemini 分组。不能从账号名称或模型名称推断上游协议。已有 OpenAI 账号的迁移、绑定和价格调整属于独立配置操作，本功能不会自动迁移。
 
+## 原生 API Key 自动透传
+
+在新建或编辑 Gemini API Key 账号时，选择「Gemini GenerateContent」，再开启「自动透传（仅替换认证）」。设置保存在 `extra.gemini_passthrough`，默认关闭。已有账号不需要迁移。切换到其他上游协议并保存后，开关会关闭。
+
+- 适用于 Gemini 原生 `generateContent`、`streamGenerateContent`、`countTokens` 和 `/v1beta/interactions`。模型目录、显式缓存管理及其他入站协议仍按原逻辑处理。
+- 客户端可以直接传入自定义请求头，例如 `X-Vendor-Option: enabled`，也可以多次传入同名头。上游使用账号认证。客户端密钥、Cookie、代理身份、连接控制头、可能隐藏计量字段的参数等不会转发。网关请求上游使用 `Accept-Encoding: identity`。响应头沿用网关安全过滤规则。
+- 客户端须使用上游真实模型名。账号模型清单仍参与选号，映射目标不改写本次请求。需要渠道改名、转换上游协议或替换显式缓存 ID 时会在发送前拒绝。需要这些能力时关闭透传。
+- 上游请求体、响应体和 HTTP 状态保持原样，包括函数调用签名、SSE 和错误正文。透传请求不自动重放或跟随重定向。启用前请确认上游错误正文适合直接展示给客户端。
+- 网关保留权限、并发、审计和计费。成功响应从 JSON 或 SSE 读取用量，错误状态不计成功消费。解析上限不截断原始响应，无法读取用量且没有可计费图片或搜索时不生成虚构的用量账单。
+
 ## 能力与限制
 
 - 支持文本、内联图片输入、函数调用及结果、结构化输出，以及流式/非流式响应。缓存命中和思考 Token 字段按上游实际返回映射；Chat Completions 的工具 ID 与 `extra_content.google.thought_signature` 会与 Gemini 的 `functionCall.id` / `thoughtSignature` 双向透传；未提供签名时不伪造，Responses / Messages 不保证承载这些供应商扩展。

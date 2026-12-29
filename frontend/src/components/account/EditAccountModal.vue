@@ -128,8 +128,8 @@
 
       <!-- API Key fields (only for apikey type) -->
       <div v-if="editingAccount.type === 'apikey'" class="space-y-4">
-        <GeminiUpstreamProtocolSettings v-if="editingAccount.platform === 'gemini'" v-model="geminiUpstreamProtocol" v-model:urls="geminiUpstreamURLs" :user-id="authStore.user?.id" />
-        <div v-if="(!isCNApiKeyAccount || editApiProtocol !== 'adaptive') && !(editingAccount.platform === 'gemini' && geminiUpstreamProtocol === 'adaptive')">
+        <GeminiUpstreamProtocolSettings v-if="editingAccount.platform === 'gemini'" v-model="geminiUpstream.protocol" v-model:urls="geminiUpstream.urls" v-model:passthrough="geminiPassthrough" :user-id="authStore.user?.id" />
+        <div v-if="(!isCNApiKeyAccount || editApiProtocol !== 'adaptive') && !(editingAccount.platform === 'gemini' && geminiUpstream.protocol === 'adaptive')">
           <label class="input-label">{{ t('admin.accounts.baseUrl') }}</label>
           <input
             v-model="editBaseUrl"
@@ -698,7 +698,7 @@
 
         <!-- Gemini 显式缓存上游开关：仅自定义地址的 Gemini API Key 账号 -->
         <div
-          v-if="editingAccount.platform === 'gemini' && geminiUpstreamProtocol === 'gemini' && !isOfficialGeminiBaseUrl(editBaseUrl)"
+          v-if="editingAccount.platform === 'gemini' && geminiUpstream.protocol === 'gemini' && !isOfficialGeminiBaseUrl(editBaseUrl)"
           class="border-t border-gray-200 pt-4 dark:border-dark-600"
           data-testid="explicit-cache-upstream-section"
         >
@@ -4131,7 +4131,7 @@
 
 <script setup lang="ts">
 import GeminiUpstreamProtocolSettings from './GeminiUpstreamProtocolSettings.vue'
-import { applyGeminiUpstreamProtocol, emptyGeminiProtocolURLs, readGeminiUpstreamProtocol, type GeminiUpstreamProtocol } from '@/utils/geminiUpstreamProtocol'
+import { useGeminiUpstreamSettings } from '@/composables/useGeminiUpstreamSettings'
 
 import UpstreamCostGuardCard from './UpstreamCostGuardCard.vue'
 import { listPlatforms, platformDisplayName } from '@/constants/platformCatalog'
@@ -4539,8 +4539,8 @@ interface TempUnschedRuleForm {
 
 // State
 const submitting = ref(false)
-const geminiUpstreamProtocol = ref<GeminiUpstreamProtocol>('gemini')
-const geminiUpstreamURLs = ref(emptyGeminiProtocolURLs())
+const geminiSettings = useGeminiUpstreamSettings()
+const { state: geminiUpstream, passthrough: geminiPassthrough } = geminiSettings
 const editBaseUrl = ref('https://api.anthropic.com')
 const editApiKey = ref('')
 const prismBrowserEnabled = ref(false)
@@ -6039,12 +6039,10 @@ const syncFormFromAccount = (newAccount: Account | null) => {
     }
   }
 
+  geminiSettings.reset(newAccount.credentials ?? {}, newAccount.extra)
   // Initialize API Key fields for apikey type
   if (newAccount.type === 'apikey' && newAccount.credentials) {
     const credentials = newAccount.credentials as Record<string, unknown>
-    const geminiProtocolConfig = readGeminiUpstreamProtocol(credentials)
-    geminiUpstreamProtocol.value = geminiProtocolConfig.protocol
-    geminiUpstreamURLs.value = geminiProtocolConfig.urls
     // 国产供应商：读取 account_mode 与 api_protocol 作为可编辑初始值
     // （编辑弹窗允许修正两者，用于修复早期存错默认值的账号）。
     if (isMultiProtocolApiKeyPlatform(newAccount.platform)) {
@@ -7201,7 +7199,7 @@ const handleSubmit = async () => {
         editingAccount.value.platform === 'gemini' && !isOfficialGeminiBaseUrl(editBaseUrl.value) && explicitCacheUpstreamEnabled.value,
         explicitCacheUpstreamMaxTTL.value
       )
-      if (editingAccount.value.platform === 'gemini') applyGeminiUpstreamProtocol(newCredentials, geminiUpstreamProtocol.value, geminiUpstreamURLs.value, editBaseUrl.value)
+      if (editingAccount.value.platform === 'gemini') geminiSettings.applyCredentials(newCredentials, editBaseUrl.value)
 
       // Add custom error codes if enabled
       if (customErrorCodesEnabled.value) {
@@ -7961,6 +7959,7 @@ const handleSubmit = async () => {
       // 上游倍率自动探测对全部 API-key 平台开放（sub2api 上游即可应答），
       // Bedrock 凭证无静态 Key 不参与。
       if (editingAccount.value.type === 'apikey') {
+        if (editingAccount.value.platform === 'gemini') geminiSettings.applyExtra(newExtra)
         delete newExtra.upstream_billing_probe_enabled
         delete newExtra.upstream_billing_rate_sync_enabled
         delete newExtra.upstream_billing_group_sync_enabled

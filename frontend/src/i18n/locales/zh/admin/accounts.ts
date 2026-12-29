@@ -2236,6 +2236,8 @@ export default {
       },
       // Gemini specific (platform-wide)
       gemini: {
+        passthrough: '自动透传（仅替换认证）',
+        passthroughHint: '原生生成、Interactions 和 Token 计数会保留请求体、响应体和客户端自定义请求头。认证、Cookie、代理和连接控制头会被过滤。直接使用上游模型名，计费与并发限制照常生效。',
     upstreamProtocol: { title: '上游协议', hint: '保留 Gemini 平台归属，按上游实际接口转换请求和响应。非原生协议不支持显式缓存、Google 托管工具和生成音视频。', adaptiveHint: '仅填写上游实际支持的协议地址。优先匹配入站协议，否则依次使用 Chat Completions、Responses、Messages、Gemini。留空表示不支持；countTokens 在转换路径上为本地估算。' },
         helpButton: '使用帮助',
         helpDialog: {

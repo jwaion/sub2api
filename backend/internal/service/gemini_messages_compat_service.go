@@ -1200,6 +1200,10 @@ func isGeminiSignatureRelatedError(respBody []byte) bool {
 
 func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.Context, account *Account, originalModel string, action string, stream bool, body []byte) (*ForwardResult, error) {
 	account = account.withUpstreamRoute(ctx, APIProtocolGemini, originalModel, isBridgeableGeminiImageRequest(body, originalModel, account.GetMappedModel(originalModel)))
+	passthrough := account.IsGeminiAPIKeyPassthroughEnabled() && clientAPIFormat(ctx, APIProtocolGemini) == APIProtocolGemini
+	if passthrough && (account.UsesGeminiUpstreamBridge() || account.routedProtocol() == APIFormatOpenAIImages) {
+		return nil, s.writeGoogleError(c, http.StatusBadRequest, "Gemini passthrough requires a native Gemini upstream route")
+	}
 	if account.UsesGeminiUpstreamBridge() {
 		return s.forwardGeminiNativeViaCompatible(ctx, c, account, originalModel, action, stream, body)
 	}
@@ -1234,11 +1238,6 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 		return nil, s.writeGoogleError(c, http.StatusBadRequest, "Request body is empty")
 	}
 
-	// 过滤掉 parts 为空的消息（Gemini API 不接受空 parts）
-	if filteredBody, err := filterEmptyPartsFromGeminiRequest(body); err == nil {
-		body = filteredBody
-	}
-
 	switch action {
 	case "generateContent", "streamGenerateContent", "countTokens":
 		// ok
@@ -1247,20 +1246,12 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 	}
 
 	mappedModel := originalModel
-	if account.Type == AccountTypeAPIKey || account.Type == AccountTypeServiceAccount {
-		mappedModel = account.GetMappedModel(originalModel)
+	if !passthrough {
+		mappedModel, body = prepareGeminiNativePayload(c, account, originalModel, body)
 	}
-	body = dropUnsupportedImageSize(c, mappedModel, body)
 	setNativeGeminiSearchModel(c, mappedModel)
 	if action != "countTokens" && geminiImageGenerationDenied(c, body, originalModel, mappedModel) {
 		return nil, s.writeGoogleError(c, http.StatusBadRequest, ImageGenerationPermissionMessage())
-	}
-
-	// Some Gemini upstreams validate tool call parts strictly; ensure any `functionCall` part includes a
-	// `thoughtSignature` to avoid frequent INVALID_ARGUMENT 400s. Skip Claude models, which reject
-	// Gemini's dummy thoughtSignature.
-	if !isClaudeModelName(mappedModel) {
-		body = ensureGeminiFunctionCallThoughtSignatures(body)
 	}
 
 	proxyURL := ""
@@ -1285,29 +1276,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 	switch account.Type {
 	case AccountTypeAPIKey:
 		buildReq = func(ctx context.Context) (*http.Request, string, error) {
-			apiKey := account.GetCredential("api_key")
-			if strings.TrimSpace(apiKey) == "" {
-				return nil, "", errors.New("gemini api_key not configured")
-			}
-
-			baseURL := account.GetGeminiBaseURL(geminicli.AIStudioBaseURL)
-			normalizedBaseURL, err := s.validateUpstreamBaseURL(baseURL)
-			if err != nil {
-				return nil, "", err
-			}
-
-			fullURL, err := buildGeminiAIStudioModelActionURL(normalizedBaseURL, mappedModel, upstreamAction, useUpstreamStream)
-			if err != nil {
-				return nil, "", err
-			}
-
-			upstreamReq, err := http.NewRequestWithContext(withOAuth429WireBody(ctx, body), http.MethodPost, fullURL, bytes.NewReader(body))
-			if err != nil {
-				return nil, "", err
-			}
-			upstreamReq.Header.Set("Content-Type", "application/json")
-			upstreamReq.Header.Set("x-goog-api-key", apiKey)
-			return upstreamReq, "x-request-id", nil
+			return s.buildGeminiNativeAPIKeyRequest(ctx, account, body, mappedModel, upstreamAction, useUpstreamStream)
 		}
 		requestIDHeader = "x-request-id"
 
@@ -1438,6 +1407,13 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 				return nil, ErrGatewayAccountIdentity
 			}
 		}
+		if passthrough {
+			resp, err = s.sendGeminiPassthrough(c, account, upstreamReq, body, originalModel, proxyURL)
+			if err != nil {
+				return nil, err
+			}
+			break
+		}
 		resp, err = sendWithFailover(upstreamReq, account, func(req *http.Request) (*http.Response, error) {
 			return s.doGeminiUpstream(c, account, req, mappedModel, proxyURL)
 		})
@@ -1562,6 +1538,9 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 
 	isOAuth := account.Type == AccountTypeOAuth
 
+	if passthrough && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
+		return nil, s.relayGeminiPassthroughError(ctx, c, account, resp, mappedModel, requestID)
+	}
 	if resp.StatusCode >= 400 {
 		respBody := s.readUpstreamErrorBody(resp)
 		// 引用缓存不存在是请求问题：统一返回 403，不改账号状态、不换号。
@@ -1709,8 +1688,14 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 		observeGrounding = groundingQueries.observe
 	}
 
-	if stream {
-		streamRes, err := s.handleNativeStreamingResponse(c, resp, startTime, isOAuth, account, requestID, observeGrounding)
+	if stream || passthrough {
+		var streamRes *geminiNativeStreamResult
+		var err error
+		if passthrough {
+			streamRes, err = s.relayGeminiPassthrough(c, resp, startTime, stream, account, requestID, observeGrounding)
+		} else {
+			streamRes, err = s.handleNativeStreamingResponse(c, resp, startTime, isOAuth, account, requestID, observeGrounding)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -1748,6 +1733,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 		}
 	}
 
+	usageUnavailable := passthrough && usage == nil && action != "countTokens"
 	if usage == nil {
 		usage = &ClaudeUsage{}
 	}
@@ -1756,8 +1742,8 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 	imageInputSize := s.extractImageInputSize(body)
 	imageSize := normalizeOpenAIImageSizeTier(imageInputSize)
 	imageCount := resolveGeminiImageCount(c, originalModel, mappedModel)
-	// 客户端在收到结束分片前断开时只计已送达的图片。
-	if clientDisconnect && !streamFinished {
+	// 透传缺少计量或客户端提前断开时，不按模型名推断已生成图片。
+	if (clientDisconnect && !streamFinished) || usageUnavailable || (passthrough && action == "countTokens") {
 		imageCount = observedGeminiImageOutputs(c)
 	}
 
@@ -1772,6 +1758,7 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 		RequestID:                     requestID,
 		UpstreamHeaders:               resp.Header,
 		Usage:                         *usage,
+		UsageUnavailable:              usageUnavailable && imageCount == 0 && queryCount == 0,
 		Model:                         originalModel,
 		UpstreamModel:                 mappedModel,
 		UpstreamResponseModel:         responseModel,

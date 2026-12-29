@@ -89,13 +89,20 @@ func (s *GeminiMessagesCompatService) ForwardInteractions(
 		return nil, "", s.writeGoogleError(c, http.StatusBadRequest, "Request body is empty")
 	}
 
-	mappedModel := account.GetMappedModel(originalModel)
+	passthrough := account.IsGeminiAPIKeyPassthroughEnabled()
+	currentModel := strings.TrimSpace(gjson.GetBytes(body, "model").String())
+	mappedModel := originalModel
+	if !passthrough {
+		mappedModel = account.GetMappedModel(originalModel)
+	} else if strings.TrimPrefix(currentModel, "models/") != originalModel {
+		return nil, "", s.writeGoogleError(c, http.StatusBadRequest, "Gemini passthrough cannot rewrite the requested model")
+	}
 	if geminiImageGenerationDenied(c, body, originalModel, mappedModel) {
 		return nil, "", s.writeGoogleError(c, http.StatusBadRequest, ImageGenerationPermissionMessage())
 	}
 
 	forwardBody := body
-	if currentModel := strings.TrimSpace(gjson.GetBytes(body, "model").String()); currentModel != mappedModel {
+	if !passthrough && currentModel != mappedModel {
 		updated, err := sjson.SetBytes(body, "model", mappedModel)
 		if err != nil {
 			return nil, "", s.writeGoogleError(c, http.StatusBadRequest, "Invalid JSON request body")
@@ -208,6 +215,16 @@ func (s *GeminiMessagesCompatService) ForwardInteractions(
 		}
 		requestIDHeader = idHeader
 
+		if passthrough {
+			if err := checkAPIKeyLongContextRequestBeforeForward(ctx, c, upstreamReq, originalModel); err != nil {
+				return nil, "", err
+			}
+			resp, err = s.sendGeminiPassthrough(c, account, upstreamReq, body, originalModel, proxyURL)
+			if err != nil {
+				return nil, "", err
+			}
+			break
+		}
 		resp, err = sendWithFailover(upstreamReq, account, func(req *http.Request) (*http.Response, error) {
 			return s.httpUpstream.Do(req, proxyURL, account.ID, account.Concurrency)
 		})
@@ -276,6 +293,9 @@ func (s *GeminiMessagesCompatService) ForwardInteractions(
 		c.Header("x-request-id", requestID)
 	}
 
+	if passthrough && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
+		return nil, "", s.relayGeminiPassthroughError(ctx, c, account, resp, mappedModel, requestID)
+	}
 	if resp.StatusCode >= 400 {
 		respBody := s.readUpstreamErrorBody(resp)
 		appendFailoverEvent := func() {
@@ -365,6 +385,7 @@ func (s *GeminiMessagesCompatService) ForwardInteractions(
 		terminalPayload = respBody
 	}
 
+	usageUnavailable := passthrough && usage == nil
 	if usage == nil {
 		usage = &ClaudeUsage{}
 	}
@@ -375,7 +396,7 @@ func (s *GeminiMessagesCompatService) ForwardInteractions(
 	imageInputSize := extractGeminiImageInputSize(body)
 	imageSize := normalizeOpenAIImageSizeTier(imageInputSize)
 	imageCount := observedGeminiImageOutputs(c)
-	if imageCount == 0 && !interactionFailed && (!clientDisconnect || streamFinished) && !hasExplicitTextOnlyInteractionOutput(terminalPayload, usage) {
+	if imageCount == 0 && !usageUnavailable && !interactionFailed && (!clientDisconnect || streamFinished) && !hasExplicitTextOnlyInteractionOutput(terminalPayload, usage) {
 		imageCount = resolveGeminiImageCount(c, originalModel, mappedModel)
 	}
 
@@ -383,6 +404,7 @@ func (s *GeminiMessagesCompatService) ForwardInteractions(
 		RequestID:                     requestID,
 		UpstreamHeaders:               resp.Header,
 		Usage:                         *usage,
+		UsageUnavailable:              usageUnavailable && imageCount == 0,
 		Model:                         originalModel,
 		UpstreamModel:                 mappedModel,
 		UpstreamResponseModel:         observedUpstreamResponseModel(c),
@@ -406,7 +428,14 @@ func (s *GeminiMessagesCompatService) handleInteractionsNonStreamingResponse(
 	account *Account,
 	upstreamRequestID string,
 ) (*ClaudeUsage, []byte, bool, error) {
-	respBody, err := ReadUpstreamResponseBody(resp.Body, s.cfg, c, openAITooLargeError)
+	passthrough := account.IsGeminiAPIKeyPassthroughEnabled()
+	var respBody []byte
+	var err error
+	if passthrough {
+		err = s.relayGeminiEntity(c, resp, false, func(data []byte) { respBody = data })
+	} else {
+		respBody, err = ReadUpstreamResponseBody(resp.Body, s.cfg, c, openAITooLargeError)
+	}
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -423,6 +452,9 @@ func (s *GeminiMessagesCompatService) handleInteractionsNonStreamingResponse(
 		s.markGeminiEmptyResponse(c, account, false, upstreamRequestID)
 	}
 
+	if passthrough {
+		return extractGeminiInteractionUsage(respBody), respBody, failed, nil
+	}
 	responseheaders.WriteFilteredHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
 	contentType := resp.Header.Get("Content-Type")
 	if contentType == "" {
@@ -453,34 +485,6 @@ func (s *GeminiMessagesCompatService) handleInteractionsStreamingResponse(
 	account *Account,
 	upstreamRequestID string,
 ) (*geminiInteractionsStreamResult, error) {
-	if s.responseHeaderFilter != nil {
-		responseheaders.WriteFilteredHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
-	}
-
-	c.Status(resp.StatusCode)
-	c.Header("Cache-Control", "no-cache")
-	c.Header("Connection", "keep-alive")
-	c.Header("X-Accel-Buffering", "no")
-
-	contentType := resp.Header.Get("Content-Type")
-	if contentType == "" {
-		contentType = "text/event-stream; charset=utf-8"
-	}
-	c.Header("Content-Type", contentType)
-
-	flusher, ok := c.Writer.(http.Flusher)
-	if !ok {
-		return nil, errors.New("streaming not supported")
-	}
-
-	maxLineSize := defaultMaxLineSize
-	if s.cfg != nil && s.cfg.Gateway.MaxLineSize > 0 {
-		maxLineSize = s.cfg.Gateway.MaxLineSize
-	}
-	scanner := bufio.NewScanner(resp.Body)
-	scanner.Split(scanSSELinesPreservingEndings)
-	scanner.Buffer(make([]byte, min(4096, maxLineSize)), maxLineSize)
-	eventBytes, eventLines := 0, 0
 	usage := &ClaudeUsage{}
 	var firstTokenMs *int
 	clientDisconnect := false
@@ -491,73 +495,64 @@ func (s *GeminiMessagesCompatService) handleInteractionsStreamingResponse(
 	var lastInteractionBody []byte
 	tracker := newInteractionStreamImageTracker()
 
-	for scanner.Scan() {
-		line := scanner.Text()
-		trimmed := strings.TrimRight(line, "\r\n")
-		if trimmed == "" {
-			eventBytes, eventLines = 0, 0
-		} else {
-			if len(line) > maxLineSize-eventBytes || eventLines >= 4096 {
-				return nil, fmt.Errorf("gemini interactions SSE event exceeds configured limit: %w", bufio.ErrTooLong)
-			}
-			eventBytes += len(line)
-			eventLines++
+	observe := func(rawBytes []byte) {
+		if len(rawBytes) == 0 || string(rawBytes) == "[DONE]" {
+			return
 		}
-		if strings.HasPrefix(trimmed, "data:") {
-			payload := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
-			if payload != "" && payload != "[DONE]" {
-				sawDataEvent = true
-				rawBytes := []byte(payload)
-				if u := extractGeminiInteractionUsage(rawBytes); u != nil {
-					usage = u
-				}
-				observeInteractionMetadata(c, rawBytes)
-				if count := tracker.Observe(rawBytes); count > 0 {
-					recordObservedGeminiImageCount(c, count)
-				}
-				if sig, ok := detectGeminiInteractionFailureSignal(rawBytes); ok {
-					failed = true
-					finished = true
-					if sig.Kind > bestSignal.Kind {
-						bestSignal = sig
-					}
-				}
-				if interaction := gjson.GetBytes(rawBytes, "interaction"); interaction.IsObject() {
-					lastInteractionBody = []byte(interaction.Raw)
-					switch strings.ToLower(strings.TrimSpace(interaction.Get("status").String())) {
-					case "completed":
-						finished = true
-					case "failed", "cancelled", "canceled":
-						finished = true
-						failed = true
-					}
-				} else if isTopLevelInteractionObject(rawBytes) {
-					lastInteractionBody = append([]byte(nil), rawBytes...)
-					switch strings.ToLower(strings.TrimSpace(gjson.GetBytes(rawBytes, "status").String())) {
-					case "completed":
-						finished = true
-					case "failed", "cancelled", "canceled":
-						finished = true
-						failed = true
-					}
-				}
-				switch strings.ToLower(strings.TrimSpace(gjson.GetBytes(rawBytes, "event_type").String())) {
-				case "interaction.completed", "interaction.complete":
-					finished = true
-				case "interaction.failed", "error":
-					finished = true
-					failed = true
-				}
-				if firstTokenMs == nil {
-					ms := int(time.Since(startTime).Milliseconds())
-					firstTokenMs = &ms
-				}
+		sawDataEvent = true
+		if u := extractGeminiInteractionUsage(rawBytes); u != nil {
+			usage = u
+		}
+		observeInteractionMetadata(c, rawBytes)
+		if count := tracker.Observe(rawBytes); count > 0 {
+			recordObservedGeminiImageCount(c, count)
+		}
+		if sig, ok := detectGeminiInteractionFailureSignal(rawBytes); ok {
+			failed = true
+			finished = true
+			if sig.Kind > bestSignal.Kind {
+				bestSignal = sig
 			}
 		}
-		_, _ = io.WriteString(c.Writer, line)
-		flusher.Flush()
+		if interaction := gjson.GetBytes(rawBytes, "interaction"); interaction.IsObject() {
+			lastInteractionBody = []byte(interaction.Raw)
+			switch strings.ToLower(strings.TrimSpace(interaction.Get("status").String())) {
+			case "completed":
+				finished = true
+			case "failed", "cancelled", "canceled":
+				finished = true
+				failed = true
+			}
+		} else if isTopLevelInteractionObject(rawBytes) {
+			lastInteractionBody = append([]byte(nil), rawBytes...)
+			switch strings.ToLower(strings.TrimSpace(gjson.GetBytes(rawBytes, "status").String())) {
+			case "completed":
+				finished = true
+			case "failed", "cancelled", "canceled":
+				finished = true
+				failed = true
+			}
+		}
+		switch strings.ToLower(strings.TrimSpace(gjson.GetBytes(rawBytes, "event_type").String())) {
+		case "interaction.completed", "interaction.complete":
+			finished = true
+		case "interaction.failed", "error":
+			finished = true
+			failed = true
+		}
+		if firstTokenMs == nil {
+			ms := int(time.Since(startTime).Milliseconds())
+			firstTokenMs = &ms
+		}
 	}
-	if err := scanner.Err(); err != nil {
+	var err error
+	if account.IsGeminiAPIKeyPassthroughEnabled() {
+		usage = nil
+		err = s.relayGeminiEntity(c, resp, true, observe)
+	} else {
+		err = s.streamInteractionLines(c, resp, observe)
+	}
+	if err != nil {
 		if !geminiStreamAbortedWithBillableOutput(c, err, usage) {
 			return nil, err
 		}
@@ -583,6 +578,59 @@ func (s *GeminiMessagesCompatService) handleInteractionsStreamingResponse(
 		interactionID:       extractGeminiInteractionIDFromPayload(lastInteractionBody),
 		lastInteractionBody: lastInteractionBody,
 	}, nil
+}
+
+func (s *GeminiMessagesCompatService) streamInteractionLines(c *gin.Context, resp *http.Response, observe func([]byte)) error {
+	if s.responseHeaderFilter != nil {
+		responseheaders.WriteFilteredHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
+	}
+
+	c.Status(resp.StatusCode)
+	c.Header("Cache-Control", "no-cache")
+	c.Header("Connection", "keep-alive")
+	c.Header("X-Accel-Buffering", "no")
+
+	contentType := resp.Header.Get("Content-Type")
+	if contentType == "" {
+		contentType = "text/event-stream; charset=utf-8"
+	}
+	c.Header("Content-Type", contentType)
+
+	flusher, ok := c.Writer.(http.Flusher)
+	if !ok {
+		return errors.New("streaming not supported")
+	}
+
+	maxLineSize := defaultMaxLineSize
+	if s.cfg != nil && s.cfg.Gateway.MaxLineSize > 0 {
+		maxLineSize = s.cfg.Gateway.MaxLineSize
+	}
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Split(scanSSELinesPreservingEndings)
+	scanner.Buffer(make([]byte, min(4096, maxLineSize)), maxLineSize)
+	eventBytes, eventLines := 0, 0
+	for scanner.Scan() {
+		line := scanner.Text()
+		trimmed := strings.TrimRight(line, "\r\n")
+		if trimmed == "" {
+			eventBytes, eventLines = 0, 0
+		} else {
+			if len(line) > maxLineSize-eventBytes || eventLines >= 4096 {
+				return fmt.Errorf("gemini interactions SSE event exceeds configured limit: %w", bufio.ErrTooLong)
+			}
+			eventBytes += len(line)
+			eventLines++
+		}
+		if strings.HasPrefix(trimmed, "data:") {
+			payload := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
+			if payload != "" && payload != "[DONE]" {
+				observe([]byte(payload))
+			}
+		}
+		_, _ = io.WriteString(c.Writer, line)
+		flusher.Flush()
+	}
+	return scanner.Err()
 }
 
 func extractGeminiInteractionIDFromPayload(payload []byte) string {
