@@ -83,6 +83,17 @@ func TestOpenAIQueueHeartbeatRejectsFailedDelivery(t *testing.T) {
 	}
 }
 
+func TestOpenAIQueueHeartbeatConvertedFromClaudeRejectsShortWrite(t *testing.T) {
+	c, _ := newHelperTestContext(http.MethodPost, "/v1/responses")
+	c.Writer = &queueHeartbeatFailureWriter{ResponseWriter: c.Writer}
+	helper := NewConcurrencyHelper(service.NewConcurrencyService(&helperConcurrencyCacheStub{}), SSEPingFormatClaude, time.Millisecond)
+	started := false
+	release, err := helper.AcquireAccountSlotWithWaitTimeout(c, 1, 1, 150*time.Millisecond, true, &started)
+	require.Nil(t, release)
+	require.ErrorIs(t, err, io.ErrShortWrite)
+	require.False(t, gatewayStreamHasOnlyHeartbeats(c))
+}
+
 func TestConcurrencyWaitPingInterval(t *testing.T) {
 	for _, slotType := range []string{"user", "account"} {
 		for _, format := range []SSEPingFormat{SSEPingFormatClaude, SSEPingFormatComment} {
