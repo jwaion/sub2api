@@ -426,6 +426,8 @@ export default {
     extendDays: '+{days} 天',
     customDate: '自定义',
     expirationDate: '过期时间',
+    createExpirationDaysHint: '有效期从创建时起按整天计算，不足一天按一天计算。',
+    expirationMustBeFuture: '请选择未来的过期时间，或关闭密钥有效期。',
     expirationDateHint: '选择此 API 密钥的过期时间。',
     currentExpiration: '当前过期时间',
     expiresAt: '过期时间',

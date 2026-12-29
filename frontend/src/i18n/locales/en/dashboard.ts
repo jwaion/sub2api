@@ -421,6 +421,8 @@ export default {
     extendDays: '+{days} days',
     customDate: 'Custom',
     expirationDate: 'Expiration Date',
+    createExpirationDaysHint: 'Expiration is set in whole days from creation. Partial days round up.',
+    expirationMustBeFuture: 'Select a future expiration date or turn off expiration.',
     expirationDateHint: 'Select when this API key should expire.',
     currentExpiration: 'Current expiration',
     expiresAt: 'Expires',

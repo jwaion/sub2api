@@ -297,7 +297,10 @@
           <label class="input-label mb-0">{{ t('keys.expiration') }}</label>
           <button
             type="button"
-            @click="formData.enable_expiration = !formData.enable_expiration"
+            role="switch"
+            :aria-label="t('keys.expiration')"
+            :aria-checked="formData.enable_expiration"
+            @click="toggleKeyExpiration(formData)"
             :class="[
               'relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none',
               formData.enable_expiration ? 'bg-primary-600' : 'bg-gray-200 dark:bg-dark-600'
@@ -314,10 +317,10 @@
         <div v-if="formData.enable_expiration" class="space-y-4 pt-2">
           <div class="flex flex-wrap gap-2">
             <button
-              v-for="days in ['7', '30', '90']"
+              v-for="days in KEY_EXPIRATION_DAYS"
               :key="days"
               type="button"
-              @click="setExpirationDays(parseInt(days, 10))"
+              @click="setKeyExpirationDays(formData, days)"
               :class="[
                 'rounded-lg px-3 py-1.5 text-sm transition-colors',
                 formData.expiration_preset === days
@@ -342,8 +345,14 @@
           </div>
           <div>
             <label class="input-label">{{ t('keys.expirationDate') }}</label>
-            <input v-model="formData.expiration_date" type="datetime-local" class="input" />
-            <p class="input-hint">{{ t('keys.expirationDateHint') }}</p>
+            <input
+              v-model="formData.expiration_date"
+              type="datetime-local"
+              class="input"
+              required
+              @input="formData.expiration_preset = 'custom'"
+            />
+            <p class="input-hint">{{ t('keys.createExpirationDaysHint') }}</p>
           </div>
         </div>
       </div>
@@ -380,6 +389,7 @@ import KeyAdditionalGroups from '@/components/keys/KeyAdditionalGroups.vue'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import { useAppStore } from '@/stores/app'
 import { keysAPI } from '@/api/keys'
+import { KEY_EXPIRATION_DAYS, newKeyExpirationDays, setKeyExpirationDays, toggleKeyExpiration } from '@/utils/keyExpiration'
 import { userGroupsAPI } from '@/api/groups'
 import { platformBadgeLightClass } from '@/utils/platformColors'
 import {
@@ -449,19 +459,6 @@ function defaultForm() {
 }
 
 const formData = ref(defaultForm())
-
-const formatDateTimeLocal = (isoDate: string): string => {
-  const date = new Date(isoDate)
-  const pad = (n: number) => n.toString().padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
-}
-
-const setExpirationDays = (days: number) => {
-  formData.value.expiration_preset = String(days) as '7' | '30' | '90'
-  const expDate = new Date()
-  expDate.setDate(expDate.getDate() + days)
-  formData.value.expiration_date = formatDateTimeLocal(expDate.toISOString())
-}
 
 const concurrencyLimitError = computed(() => {
   const limit = Number(formData.value.concurrency_limit)
@@ -605,10 +602,12 @@ async function handleSubmit() {
   const quota = formData.value.quota && formData.value.quota > 0 ? formData.value.quota : 0
 
   let expiresInDays: number | undefined
-  if (formData.value.enable_expiration && formData.value.expiration_date) {
-    const expDate = new Date(formData.value.expiration_date)
-    const diffDays = Math.ceil((expDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24))
-    expiresInDays = diffDays > 0 ? diffDays : 1
+  if (formData.value.enable_expiration) {
+    expiresInDays = newKeyExpirationDays(formData.value)
+    if (expiresInDays === undefined) {
+      appStore.showError(t('keys.expirationMustBeFuture'))
+      return
+    }
   }
 
   const { enable_rate_limit, rate_limit_5h, rate_limit_1d, rate_limit_7d } = formData.value

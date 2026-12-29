@@ -635,6 +635,35 @@ describe('user KeysView column settings', () => {
     expect(updateKey.mock.calls[0][1]).not.toHaveProperty('allow_long_context')
   })
 
+  it.each([undefined, '', '2001-01-01T12:30'])('validates the creation expiration date %s', async date => {
+    const wrapper = await mountView()
+    await getButtonByText(wrapper, 'Create API Key').trigger('click')
+    await wrapper.get('[data-tour="key-form-name"]').setValue('limited')
+    wrapper.getComponent('[data-tour="key-form-group"]').vm.$emit('update:modelValue', 42)
+    await wrapper.get('[role="switch"][aria-label="keys.expiration"]').trigger('click')
+    if (date !== undefined) await wrapper.get('#key-form input[type="datetime-local"]').setValue(date)
+    await wrapper.get('#key-form').trigger('submit')
+    await flushPromises()
+    if (date === undefined) {
+      expect(createKey.mock.calls[0][6]).toBe(30)
+    } else {
+      expect(createKey).not.toHaveBeenCalled()
+      expect(showError).toHaveBeenCalledWith('keys.expirationMustBeFuture')
+    }
+  })
+
+  it.each([undefined, '', '2099-05-01T16:35'])('preserves edit expiration behavior for %s', async date => {
+    const expired = '2001-01-01T12:30:00.000Z'
+    setKeys({ ...createApiKey(), group_id: 42, expires_at: expired, status: 'expired' })
+    const wrapper = await mountView()
+    await getButtonByText(wrapper, 'common.edit').trigger('click')
+    if (date !== undefined) await wrapper.get('#key-form input[type="datetime-local"]').setValue(date)
+    await wrapper.get('#key-form').trigger('submit')
+    await flushPromises()
+    const expected = date === undefined ? expired : date ? new Date(date).toISOString() : ''
+    expect(updateKey).toHaveBeenCalledWith(1, expect.objectContaining({ expires_at: expected }))
+  })
+
   it('creates a daily-only key with the rate switch off', async () => {
     const wrapper = await mountView()
     await getButtonByText(wrapper, 'Create API Key').trigger('click')

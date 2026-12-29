@@ -1075,7 +1075,10 @@
             <label class="input-label mb-0">{{ t('keys.expiration') }}</label>
             <button
               type="button"
-              @click="formData.enable_expiration = !formData.enable_expiration"
+              role="switch"
+              :aria-label="t('keys.expiration')"
+              :aria-checked="formData.enable_expiration"
+              @click="toggleKeyExpiration(formData, showEditModal)"
               :class="[
                 'relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none',
                 formData.enable_expiration ? 'bg-primary-600' : 'bg-gray-200 dark:bg-dark-600'
@@ -1094,10 +1097,10 @@
             <!-- Quick select buttons (for both create and edit mode) -->
             <div class="flex flex-wrap gap-2">
               <button
-                v-for="days in ['7', '30', '90']"
+                v-for="days in KEY_EXPIRATION_DAYS"
                 :key="days"
                 type="button"
-                @click="setExpirationDays(parseInt(days))"
+                @click="setKeyExpirationDays(formData, days)"
                 :class="[
                   'rounded-lg px-3 py-1.5 text-sm transition-colors',
                   formData.expiration_preset === days
@@ -1126,10 +1129,12 @@
               <label class="input-label">{{ t('keys.expirationDate') }}</label>
               <input
                 v-model="formData.expiration_date"
+                :required="!showEditModal"
+                @input="!showEditModal && (formData.expiration_preset = 'custom')"
                 type="datetime-local"
                 class="input"
               />
-              <p class="input-hint">{{ t('keys.expirationDateHint') }}</p>
+              <p class="input-hint">{{ t(showEditModal ? 'keys.expirationDateHint' : 'keys.createExpirationDaysHint') }}</p>
             </div>
 
             <!-- Current expiration display (only in edit mode) -->
@@ -1439,12 +1444,7 @@ import {
 import { isCodexQuickConfigPlatform, resolveSiteProviderName } from '@/utils/codexQuickConfig'
 import { buildMagpieImportLink } from '@/utils/magpieImport'
 
-// Helper to format date for datetime-local input
-const formatDateTimeLocal = (isoDate: string): string => {
-  const date = new Date(isoDate)
-  const pad = (n: number) => n.toString().padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
-}
+import { KEY_EXPIRATION_DAYS, formatKeyExpiration, newKeyExpirationDays, setKeyExpirationDays, toggleKeyExpiration } from '@/utils/keyExpiration'
 
 interface GroupOption {
   value: number
@@ -2191,7 +2191,7 @@ const editKey = (key: ApiKey) => {
     rate_limit_7d: key.rate_limit_7d || null,
     enable_expiration: hasExpiration,
     expiration_preset: 'custom',
-    expiration_date: key.expires_at ? formatDateTimeLocal(key.expires_at) : ''
+    expiration_date: key.expires_at ? formatKeyExpiration(key.expires_at) : ''
   }
   showEditModal.value = true
 }
@@ -2321,20 +2321,16 @@ const handleSubmit = async () => {
   // Calculate expiration
   let expiresInDays: number | undefined
   let expiresAt: string | null | undefined
-  if (formData.value.enable_expiration && formData.value.expiration_date) {
-    if (!showEditModal.value) {
-      // Create mode: calculate days from date
-      const expDate = new Date(formData.value.expiration_date)
-      const now = new Date()
-      const diffDays = Math.ceil((expDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
-      expiresInDays = diffDays > 0 ? diffDays : 1
-    } else {
-      // Edit mode: use custom date directly
-      expiresAt = new Date(formData.value.expiration_date).toISOString()
+  if (showEditModal.value) {
+    expiresAt = formData.value.enable_expiration && formData.value.expiration_date
+      ? new Date(formData.value.expiration_date).toISOString()
+      : ''
+  } else if (formData.value.enable_expiration) {
+    expiresInDays = newKeyExpirationDays(formData.value)
+    if (expiresInDays === undefined) {
+      appStore.showError(t('keys.expirationMustBeFuture'))
+      return
     }
-  } else if (showEditModal.value) {
-    // Edit mode: if expiration disabled or date cleared, send empty string to clear
-    expiresAt = ''
   }
 
   // The daily budget is independent of the 5h/7d switch.
@@ -2453,14 +2449,6 @@ const closeModals = () => {
 // Show reset quota confirmation dialog
 const confirmResetQuota = () => {
   showResetQuotaDialog.value = true
-}
-
-// Set expiration date based on quick select days
-const setExpirationDays = (days: number) => {
-  formData.value.expiration_preset = days.toString() as '7' | '30' | '90'
-  const expDate = new Date()
-  expDate.setDate(expDate.getDate() + days)
-  formData.value.expiration_date = formatDateTimeLocal(expDate.toISOString())
 }
 
 // Reset quota used for an API key
