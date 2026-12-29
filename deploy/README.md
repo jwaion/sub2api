@@ -316,7 +316,7 @@ See `.env.example` for all available options.
 
 ### Easy Migration (Local Directory Version)
 
-When using `docker-compose.local.yml`, all data is stored in local directories, making migration simple:
+With `docker-compose.local.yml`, the archive below includes the local data directories and configuration. Protect it as a secret because it includes credentials and may contain private chat history.
 
 ```bash
 # On source server: Stop services and create archive
@@ -334,7 +334,7 @@ cd deployment/
 docker compose -f docker-compose.local.yml up -d
 ```
 
-Your entire deployment (configuration + data) is migrated!
+The web chat service credential lives in the `web_chat_auth` Docker volume outside this archive. Back up and restore that volume separately before starting the new server if you need to keep the same credential. See [web chat deployment](../docs/web-chat.md).
 
 ---
 

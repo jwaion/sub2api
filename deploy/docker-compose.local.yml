@@ -1,9 +1,9 @@
 # =============================================================================
 # Sub2API Docker Compose - Local Directory Version
 # =============================================================================
-# This configuration uses local directories for data storage instead of named
-# volumes, making it easy to migrate the entire deployment by simply copying
-# the deploy directory.
+# Application data lives in local directories. Back up the web_chat_auth
+# volume separately to preserve the web chat service credential on migration.
+# See docs/web-chat.md for the workbench configuration and backup procedure.
 #
 # Quick Start:
 #   1. Copy .env.example to .env and configure

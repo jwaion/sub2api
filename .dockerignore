@@ -73,6 +73,7 @@ deploy/sub2api-sudoers
 deploy/data/
 deploy/postgres_data/
 deploy/redis_data/
+deploy/web_chat_data/
 
 # GoReleaser
 .goreleaser.yaml
