@@ -112,6 +112,7 @@ func TestSubsiteClaudeDrainFunding(t *testing.T) {
 			after, count := ledger()
 			var quota float64
 			var logs int
+			FlushBillingKeyQuota(t, bill.db)
 			require.NoError(t, bill.db.QueryRowContext(ctx, "SELECT quota_used,(SELECT count(*) FROM usage_logs WHERE api_key_id=$1 AND request_id=$2) FROM api_keys WHERE id=$1", cmd.APIKeyID, cmd.RequestID).Scan(&quota, &logs))
 			t.Logf("after settlement and replay balance=%.8f sites=%d quota=%.8f usage_rows=%d", after, count, quota, logs)
 			require.Equal(t, 1, logs)

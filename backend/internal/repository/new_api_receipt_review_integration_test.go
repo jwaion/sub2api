@@ -45,6 +45,7 @@ func TestReceiptReviewJournal(t *testing.T) {
 	var balance, quota float64
 	readWallet := func(want float64) {
 		require.NoError(t, db.QueryRowContext(ctx, "SELECT balance FROM users WHERE id=$1", cmd.UserID).Scan(&balance))
+		FlushBillingKeyQuota(t, db)
 		require.NoError(t, db.QueryRowContext(ctx, "SELECT quota_used FROM api_keys WHERE id=$1", cmd.APIKeyID).Scan(&quota))
 		require.Equal(t, want, balance)
 		require.Equal(t, 100-want, quota)

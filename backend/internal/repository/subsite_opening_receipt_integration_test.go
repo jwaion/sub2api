@@ -89,6 +89,7 @@ func TestOpeningReceiptDebit(t *testing.T) {
 			}
 			var balance, quota float64
 			var sitesCount, logs int
+			FlushBillingKeyQuota(t, bill.db)
 			require.NoError(t, bill.db.QueryRowContext(ctx, `SELECT balance,(SELECT count(*) FROM subsites WHERE owner_user_id=$1),
                 (SELECT count(*) FROM usage_logs WHERE api_key_id=$2),(SELECT quota_used FROM api_keys WHERE id=$2) FROM users WHERE id=$1`, cmd.UserID, cmd.APIKeyID).Scan(&balance, &sitesCount, &logs, &quota))
 			t.Logf("fee=%s balance=%.8f sites=%d usage=%d quota=%.8f opening=%v", tc.fee, balance, sitesCount, logs, quota, openErr)

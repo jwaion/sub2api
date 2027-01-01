@@ -134,6 +134,7 @@ func TestUsageLogAnthropicStreamRecoverySettlesOnce(t *testing.T) {
 	var balance, quota float64
 	var logs int
 	require.NoError(t, repo.db.QueryRowContext(ctx, "SELECT balance FROM users WHERE id=$1", cmd.UserID).Scan(&balance))
+	FlushBillingKeyQuota(t, repo.db)
 	require.NoError(t, repo.db.QueryRowContext(ctx, "SELECT quota_used FROM api_keys WHERE id=$1", cmd.APIKeyID).Scan(&quota))
 	require.NoError(t, repo.db.QueryRowContext(ctx, "SELECT count(*) FROM usage_logs WHERE request_id=$1 AND api_key_id=$2", cmd.RequestID, cmd.APIKeyID).Scan(&logs))
 	require.Equal(t, 100-charge, balance)
@@ -208,6 +209,7 @@ func TestClaudeDrainGuardsTeamDepositUntilSettlement(t *testing.T) {
 	require.Zero(t, preview().Balance)
 	var wallet, quota float64
 	var rows int
+	FlushBillingKeyQuota(t, bill.db)
 	require.NoError(t, bill.db.QueryRowContext(ctx, `SELECT (SELECT balance FROM teams WHERE id=$1), (SELECT quota_used FROM api_keys WHERE id=$2), (SELECT count(*) FROM usage_logs WHERE api_key_id=$2 AND request_id=$3)`, team, cmd.APIKeyID, cmd.RequestID).Scan(&wallet, &quota, &rows))
 	require.Equal(t, 97.888, wallet)
 	require.Equal(t, cost, quota)

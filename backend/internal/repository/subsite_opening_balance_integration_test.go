@@ -70,6 +70,7 @@ func TestOpeningQueuedDebit(t *testing.T) {
 			snapshot := func(stage string) (float64, int, float64) {
 				var balance, quota, pending float64
 				var sites, logs int
+				FlushBillingKeyQuota(t, bill.db)
 				require.NoError(t, bill.db.QueryRowContext(ctx, "SELECT balance,(SELECT COALESCE(sum(amount_usd),0) FROM billing_balance_pending WHERE user_id=$1),(SELECT count(*) FROM subsites WHERE owner_user_id=$1),(SELECT count(*) FROM usage_logs WHERE api_key_id=$2 AND request_id=$3),(SELECT quota_used FROM api_keys WHERE id=$2) FROM users WHERE id=$1", cmd.UserID, cmd.APIKeyID, cmd.RequestID).Scan(&balance, &pending, &sites, &logs, &quota))
 				require.Equal(t, 1, logs)
 				require.Equal(t, cost, quota)
