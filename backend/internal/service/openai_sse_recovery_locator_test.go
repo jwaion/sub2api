@@ -163,7 +163,7 @@ func TestOpenAISSEEligibleCachedDigests(t *testing.T) {
 	body := []byte(`{"input":[` + strings.Join([]string{rejected, normal, compact, agent, tools, task, current}, ",") + `]}`)
 	eligible := openAISSEEligibleCachedDigests(body, cached)
 	require.Equal(t, map[string]struct{}{openAIEncryptedContentDigest("stale"): {}}, eligible)
-	updated, count, err := stripOpenAIInvalidEncryptedContentRaw(body, eligible)
+	updated, count, err := stripOpenAIInvalidEncryptedContentRaw(body, eligible, false)
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
 	require.JSONEq(t, strings.Replace(string(body), `"encrypted_content":"stale",`, "", 1), string(updated))
@@ -221,7 +221,7 @@ func TestLocateOpenAISSERejectionRedactedPolicy(t *testing.T) {
 
 	// A stateless wire payload loses rs_* IDs. Do not use the single
 	// remaining ciphertext as a fallback for a targeted rejection.
-	normalized, changed, err := normalizeOpenAIAPIKeyStoreFalseReasoningReplay(body, false)
+	normalized, changed, err := normalizeOpenAIAPIKeyStoreFalseReasoningReplay(body, openAIResponsesCompatibilityOptions{})
 	require.NoError(t, err)
 	require.True(t, changed)
 	require.False(t, gjson.GetBytes(normalized, "input.0.id").Exists())

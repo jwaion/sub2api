@@ -268,7 +268,7 @@ func TestOpenAISSERecoveryRouteRecheck(t *testing.T) {
 	c, _ := newStreamLineageTestContext("route-recheck")
 	a := newStreamLineageHTTPAccount()
 	body := []byte(streamLineageTestBody)
-	r := s.newSSERecovery(t.Context(), c, a, body, true)
+	r := s.newSSERecovery(t.Context(), c, a, body, true, false)
 	require.NotNil(t, r)
 	req, err := http.NewRequest("POST", "https://api.openai.example/v1/responses", nil)
 	require.NoError(t, err)
@@ -312,7 +312,7 @@ func TestOpenAISSERecoveryKeepsSoleInput(t *testing.T) {
 		req, err := http.NewRequest("POST", "https://api.openai.example/v1/responses", nil)
 		require.NoError(t, err)
 		ctx := t.Context()
-		r := s.newSSERecovery(ctx, c, a, body, true)
+		r := s.newSSERecovery(ctx, c, a, body, true, false)
 		require.NotNil(t, r)
 		_, err = r.beforeSend(ctx, s, c, a, req, body, "gpt-5.1")
 		require.NoError(t, err)
@@ -321,7 +321,7 @@ func TestOpenAISSERecoveryKeepsSoleInput(t *testing.T) {
 		_, retry, ok := r.prepareRetry(ctx, s, c, a, body, signal, 1)
 		require.False(t, ok)
 		require.Equal(t, body, retry)
-		next := s.newSSERecovery(ctx, c, a, body, true)
+		next := s.newSSERecovery(ctx, c, a, body, true, false)
 		filtered, err := next.beforeSend(ctx, s, c, a, req, body, "gpt-5.1")
 		require.NoError(t, err)
 		require.Nil(t, filtered)
@@ -350,4 +350,27 @@ func TestOpenAISSERecoveryEffortBudget(t *testing.T) {
 	require.Contains(t, string(u.bodies[0]), "AAAA-fixture-1111")
 	require.NotContains(t, string(u.bodies[1]), "AAAA-fixture-1111")
 	require.Contains(t, string(u.bodies[1]), "BBBB-fixture-2222")
+}
+
+func TestOpenAISSERecoveryPreservedReasoningID(t *testing.T) {
+	resetGatewayForwardingSettingsCacheForTest(t)
+	upstream := &httpUpstreamSequenceRecorder{responses: []*http.Response{
+		newStreamLineageSSEResponse(sseRecoveryProviderFailure("")),
+		newStreamLineageSSEResponse(streamLineageDoneEvent),
+		newStreamLineageSSEResponse(streamLineageDoneEvent),
+	}}
+	svc := newStreamLineageHTTPService(upstream)
+	svc.settingService = NewSettingService(&gatewayTTLSettingRepo{data: map[string]string{SettingKeyOpenAIPreserveReasoningID: "true"}}, svc.cfg)
+	body := []byte(`{"store":false,"model":"gpt-5.1","stream":true,"input":[{"type":"reasoning","id":"rs_stale","encrypted_content":"stale","summary":[]},{"role":"user","content":"continue"}]}`)
+	for range 2 {
+		c, _ := newStreamLineageTestContext("sse-reasoning-replay")
+		_, err := svc.Forward(t.Context(), c, newStreamLineageHTTPAccount(), body)
+		require.NoError(t, err)
+	}
+	require.Len(t, upstream.bodies, 3)
+	require.Equal(t, "rs_stale", gjson.GetBytes(upstream.bodies[0], "input.0.id").String())
+	for _, replay := range upstream.bodies[1:] {
+		require.JSONEq(t, `{"type":"reasoning","summary":[]}`, gjson.GetBytes(replay, "input.0").Raw)
+		require.Equal(t, "continue", gjson.GetBytes(replay, "input.1.content").String())
+	}
 }

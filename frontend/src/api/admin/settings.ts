@@ -813,6 +813,7 @@ export interface SystemSettings extends Partial<LiandongSettings & LiandongCrede
   allow_ungrouped_key_scheduling: boolean;
 
   // Gateway forwarding behavior
+  openai_preserve_reasoning_id: boolean;
   openai_ttft_mode: string;
   enable_fingerprint_unification: boolean;
   enable_metadata_passthrough: boolean;
@@ -844,6 +845,7 @@ export interface SystemSettings extends Partial<LiandongSettings & LiandongCrede
   claude_code_client_version_synced: string;
   claude_code_version_auto_sync_enabled: boolean;
   // codex_cli_only 加固
+  retry_mode: "off" | "safe" | "full";
   min_codex_version: string;
   max_codex_version: string;
   codex_cli_only_blacklist: string;
@@ -1240,6 +1242,7 @@ export interface UpdateSettingsRequest extends Partial<LiandongSettings>, Liando
   min_claude_code_version?: string;
   max_claude_code_version?: string;
   allow_ungrouped_key_scheduling?: boolean;
+  openai_preserve_reasoning_id?: boolean;
   openai_ttft_mode?: string;
   enable_fingerprint_unification?: boolean;
   enable_metadata_passthrough?: boolean;
@@ -1268,6 +1271,7 @@ export interface UpdateSettingsRequest extends Partial<LiandongSettings>, Liando
   claude_code_client_version?: string;
   claude_code_version_auto_sync_enabled?: boolean;
   // codex_cli_only 加固
+  retry_mode?: "off" | "safe" | "full";
   min_codex_version?: string;
   max_codex_version?: string;
   codex_cli_only_blacklist?: string;

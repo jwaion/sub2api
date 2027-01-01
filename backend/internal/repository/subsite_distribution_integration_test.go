@@ -68,6 +68,23 @@ func TestSubsiteDistributionReauthorizationAndPricing(t *testing.T) {
 		require.Nil(t, rate)
 	}
 	verify(7891, 7893, 1, 1)
+	// The operations panel must agree with the existing grant list. Legacy
+	// rows on the other site are enabled but still await explicit approval.
+	_, err = db.ExecContext(ctx, `INSERT INTO groups(id,name,upstream_subsite_id,subsite_distributable)
+        VALUES (7895,'private',7891,false);
+        INSERT INTO subsite_groups(subsite_id,group_id,enabled,distribution_authorized)
+        VALUES (7891,7895,true,true)`)
+	require.NoError(t, err)
+	ops, err := r.AdminOpsGroups(ctx, 7891)
+	require.NoError(t, err)
+	require.Len(t, ops, 2)
+	require.EqualValues(t, 7891, ops[0].GroupID)
+	require.False(t, ops[0].SelfOperated)
+	require.EqualValues(t, 7895, ops[1].GroupID)
+	require.True(t, ops[1].SelfOperated)
+	ops, err = r.AdminOpsGroups(ctx, 7892)
+	require.NoError(t, err)
+	require.Empty(t, ops)
 	rows, err := svc.OwnerGroups(ctx, 7891, 7892)
 	require.NoError(t, err)
 	require.Empty(t, rows)

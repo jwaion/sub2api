@@ -6,7 +6,7 @@
         <div class="flex min-w-0 items-center justify-between gap-1">
           <dt class="shrink-0 text-gray-500 dark:text-dark-300">{{ t('nav.customerSummary.balance') }}</dt>
           <dd class="flex min-w-0 items-baseline justify-end gap-0.5 tabular-nums">
-            <span class="shrink-0 font-mono font-semibold text-gray-900 dark:text-white" data-testid="sidebar-balance">{{ money(authStore.user?.balance) }}</span>
+            <span class="shrink-0 font-mono font-semibold text-gray-900 dark:text-white" data-testid="sidebar-balance">{{ money(authStore.user?.balance, false) }}</span>
             <span v-if="outstanding" class="min-w-0 truncate text-[11px] tracking-tighter text-amber-700 dark:text-amber-400" data-testid="sidebar-outstanding" :title="outstanding">{{ outstanding }}</span>
           </dd>
         </div>
@@ -32,6 +32,8 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
+import { useAppStore } from '@/stores/app'
+import { settlementSymbol, historicalAmountPrefix } from '@/utils/settlementCurrency'
 import { useCustomerSummary } from '@/composables/useCustomerSummary'
 import { getMyAutoCredit } from '@/api/autoCredit'
 import Icon from '@/components/icons/Icon.vue'
@@ -41,15 +43,19 @@ defineEmits<{ navigate: [path: string] }>()
 const { t } = useI18n()
 const authStore = useAuthStore()
 const { stats, loading, error, refresh } = useCustomerSummary()
-const formatter = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 })
-function money(value: unknown): string {
-  return typeof value === 'number' && Number.isFinite(value) ? formatter.format(value) : '—'
+const appStore = useAppStore()
+const currency = computed(() => appStore.cachedPublicSettings?.billing_settlement_currency)
+const formatter = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+function money(value: unknown, historical = true): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
+  const prefix = historical ? historicalAmountPrefix(currency.value) : settlementSymbol(currency.value)
+  return prefix + formatter.format(value)
 }
 const outstandingAmount = ref<number | null>(null)
-const creditFormatter = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 8 })
+const creditFormatter = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 8 })
 const outstanding = computed(() => outstandingAmount.value === null
   ? ''
-  : t('nav.customerSummary.outstanding', { amount: creditFormatter.format(outstandingAmount.value) }))
+  : t('nav.customerSummary.outstanding', { amount: historicalAmountPrefix(currency.value) + creditFormatter.format(outstandingAmount.value) }))
 
 watch(() => authStore.user?.id ?? (authStore.user ? 0 : null), async (userID, _, onCleanup) => {
   outstandingAmount.value = null

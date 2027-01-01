@@ -7,7 +7,7 @@ const ipGeoMocks = vi.hoisted(() => ({
 const appStoreMocks = vi.hoisted(() => ({
   showSuccess: vi.fn(),
   showError: vi.fn(),
-  cachedPublicSettings: undefined as { usage_show_long_context_badge?: boolean; usage_show_cache_rate?: boolean; usage_show_cache_rate_to_users?: boolean; usage_show_upstream_response_model_to_users?: boolean } | undefined,
+  cachedPublicSettings: undefined as { billing_settlement_currency?: 'USD' | 'CNY'; usage_show_long_context_badge?: boolean; usage_show_cache_rate?: boolean; usage_show_cache_rate_to_users?: boolean; usage_show_upstream_response_model_to_users?: boolean } | undefined,
 }))
 
 vi.mock('@/utils/ipGeoLookup', () => ipGeoMocks)
@@ -82,6 +82,8 @@ const messages: Record<string, string> = {
   'usage.latencyCacheRateHint': 'cache rate hint',
   'admin.usage.userDeletedBadge': 'Deleted',
   'usage.costDetails': 'Cost Breakdown',
+  'usage.discountApplied': 'Rate {actual}x (usage discount, original {original}x)',
+  'usage.discountSaved': 'Saved this request ${amount}',
   'usage.cacheTtlOverriddenLabel': 'TTL Override',
   'usage.cacheTtlOverridden5m': 'Billed as 5m',
   'usage.cacheTtlOverridden1h': 'Billed as 1h',
@@ -195,6 +197,23 @@ const baseImageRow = {
   image_size_source: null,
   image_size_breakdown: null,
 }
+
+describe('usage discount display', () => {
+  it('shows saved amount only for rows with a persisted original discount rate', () => {
+    const wrapper = mount(UsageTable, {
+      props: { data: [
+        { ...baseImageRow, request_id: 'discounted', image_count: 0, total_cost: 10, actual_cost: 9.0909, rate_multiplier: .90909, discount_original_rate: 1 },
+        { ...baseImageRow, request_id: 'regular', image_count: 0, total_cost: 10, actual_cost: 10, rate_multiplier: 1 },
+      ], loading: false, columns: [] },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    expect(wrapper.find('[data-request-id="discounted"] [data-testid="usage-discount-marker"]').text()).toContain('original 1.00x')
+    expect(wrapper.find('[data-request-id="discounted"] [data-testid="usage-discount-saved"]').text()).toContain('0.90910000')
+    expect(wrapper.find('[data-request-id="regular"] [data-testid="usage-discount-marker"]').exists()).toBe(false)
+    expect(wrapper.find('[data-request-id="regular"] [data-testid="usage-discount-saved"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+})
 
 describe('admin UsageTable tooltip', () => {
   it.each([
@@ -1606,6 +1625,24 @@ for (const language of ['en', 'zh'] as const) {
   })
 }
 
+
+describe('CNY settlement with untagged historical usage', () => {
+  it('renders user cost and derived unit prices without a currency symbol', async () => {
+    appStoreMocks.cachedPublicSettings = { billing_settlement_currency: 'CNY' }
+    const wrapper = mount(UsageTable, {
+      props: { data: [freeFastCustomerCostFixture], columns: [], showAccountBilling: false, cacheRateAudience: 'user' },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    try {
+      await wrapper.get('button[aria-label="Cost Breakdown"]').trigger('click')
+      const text = wrapper.get('[role="tooltip"]').text()
+      expect(text).toContain('0.08345000')
+      expect(text).toContain('10.0000')
+      expect(text).not.toContain('$')
+      expect(text).not.toContain('¥')
+    } finally { wrapper.unmount(); appStoreMocks.cachedPublicSettings = undefined }
+  })
+})
 
 describe('Free Fast customer cost snapshot', () => {
   it.each(['priority', 'ultrafast'])('renders saved Standard costs with an image minimum for %s', async (serviceTier) => {

@@ -18,7 +18,7 @@ type ProcurementCostSnapshot struct {
 	CostMultiplier      *float64                  `json:"cost_multiplier,omitempty"`
 }
 
-func captureGatewayProcurementCost(log *UsageLog, account *Account) {
+func captureGatewayProcurementCost(log *UsageLog, account *Account, currency string) {
 	if log == nil || account == nil {
 		return
 	}
@@ -29,7 +29,11 @@ func captureGatewayProcurementCost(log *UsageLog, account *Account) {
 		if account.Extra[TokenProcurementBasisKey] == TokenProcurementStandard {
 			snapshot.TokenBasis = TokenProcurementStandard
 		}
-		if rate, ok := accountCostMultiplierNumber(account.Extra[AccountCostMultiplierExtraKey]); ok {
+		rate, ok := accountCostMultiplierNumber(account.Extra[AccountCostMultiplierExtraKey])
+		if currency == "CNY" && NewAPICostSyncEnabled(account) && NewAPICostScale(account) == 7 {
+			rate, ok = NewAPICostToSync(decodeUpstreamBillingProbeSnapshot(account.Extra), 1)
+		}
+		if ok {
 			snapshot.CostMultiplier = &rate
 		}
 		if log.ImageCount > 0 {
@@ -50,7 +54,7 @@ func captureGatewayProcurementCost(log *UsageLog, account *Account) {
 		Provider: provider, TargetPlatform: log.Platform, Basis: "total_cost"}
 	switch provider {
 	case "new_api":
-		if factor, ok := NewAPIGatewayCostForRequest(account, log.Platform); ok {
+		if factor, ok := newAPIGatewayCostForSettlement(account, log.Platform, currency); ok {
 			snapshot.CostMultiplier = &factor
 		}
 	case "sub2api":

@@ -1407,6 +1407,10 @@ func (s *GeminiMessagesCompatService) ForwardNative(ctx context.Context, c *gin.
 				return nil, ErrGatewayAccountIdentity
 			}
 		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		upstreamReq = upstreamReq.WithContext(withNonStreamUpstreamDrain(upstreamReq.Context(), stream))
 		if passthrough {
 			resp, err = s.sendGeminiPassthrough(c, account, upstreamReq, body, originalModel, proxyURL)
 			if err != nil {

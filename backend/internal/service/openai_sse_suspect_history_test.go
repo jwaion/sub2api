@@ -46,7 +46,7 @@ func TestOpenAISSERecoverySuspectHistory(t *testing.T) {
 	}
 
 	input := []byte(next)
-	clean, count, err := stripOpenAISSESuspectHistory(input)
+	clean, count, err := stripOpenAISSESuspectHistory(input, false)
 	require.NoError(t, err)
 	require.Equal(t, 2, count)
 	require.Equal(t, next, string(input))
@@ -54,7 +54,7 @@ func TestOpenAISSERecoverySuspectHistory(t *testing.T) {
 	want = strings.Replace(want, `"encrypted_content":"cipher-two",`, "", 1)
 	require.JSONEq(t, want, string(clean))
 	require.Equal(t, "9007199254740993", gjson.GetBytes(clean, "metadata.n").Raw)
-	again, count, err := stripOpenAISSESuspectHistory(clean)
+	again, count, err := stripOpenAISSESuspectHistory(clean, false)
 	require.NoError(t, err)
 	require.Zero(t, count)
 	require.Equal(t, clean, again)
@@ -108,7 +108,7 @@ func TestOpenAISSERecoverySuspectUnsafeHistory(t *testing.T) {
 			got, n = openAISSESuspectRecordFingerprint(raw)
 			require.Empty(t, got)
 			require.Zero(t, n)
-			clean, count, err := stripOpenAISSESuspectHistory(raw)
+			clean, count, err := stripOpenAISSESuspectHistory(raw, false)
 			require.NoError(t, err)
 			require.Zero(t, count)
 			require.Equal(t, request, string(clean))

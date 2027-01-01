@@ -527,9 +527,15 @@ POST	/api/v1/admin/plugins/:id/enable	secret	admin	route	false	true	-
 GET	/api/v1/admin/plugins/:id/status	secret	admin	none	false	true	-
 POST	/api/v1/admin/plugins/:id/test	secret	admin	route	false	true	-
 POST	/api/v1/admin/plugins/:id/ui-session	secret	admin	none	false	true	-
+GET	/api/v1/admin/plugins/:id/versions	secret	admin	none	false	true	-
+POST	/api/v1/admin/plugins/:id/versions/:version_id/rollback	secret	admin	route	false	true	-
 POST	/api/v1/admin/plugins/upload	secret	admin	route	false	true	-
+POST	/api/v1/admin/plugins/upload/preview	secret	admin	none	false	true	-
 GET	/api/v1/admin/price-catalog	read	admin	none	false	true	-
 POST	/api/v1/admin/price-catalog/apply	write	admin	none	false	true	-
+GET	/api/v1/admin/price-catalog/benchmarks	read	admin	none	false	true	-
+PUT	/api/v1/admin/price-catalog/benchmarks	write	admin	none	false	true	-
+POST	/api/v1/admin/price-catalog/benchmarks/sync	write	admin	none	false	true	-
 PUT	/api/v1/admin/price-catalog/model	write	admin	none	false	true	-
 POST	/api/v1/admin/price-catalog/preview	write	admin	none	false	true	-
 POST	/api/v1/admin/price-catalog/quote	write	admin	none	false	true	-
@@ -546,6 +552,9 @@ POST	/api/v1/admin/priority-scheduling/sticky-bindings/clear	write	admin	none	fa
 GET	/api/v1/admin/profit-operations/channel-accounts	read	admin	none	false	true	-
 GET	/api/v1/admin/profit-operations/providers	read	admin	none	false	true	-
 GET	/api/v1/admin/profit-operations/recharge-summary	read	admin	none	false	true	-
+GET	/api/v1/admin/profit-operations/reconciliation	read	admin	none	false	true	-
+POST	/api/v1/admin/profit-operations/reconciliation	write	admin	none	false	true	-
+PUT	/api/v1/admin/profit-operations/reconciliation/settings	write	admin	none	false	true	-
 GET	/api/v1/admin/profit-operations/snapshot	read	admin	none	false	true	-
 GET	/api/v1/admin/promo-codes	read	admin	none	false	true	promo.read
 POST	/api/v1/admin/promo-codes	write	admin	none	false	true	promo.write
@@ -625,6 +634,8 @@ PUT	/api/v1/admin/qqbot/lottery	write	admin	none	false	true	-
 GET	/api/v1/admin/qqbot/lottery/draws	read	admin	none	false	true	-
 GET	/api/v1/admin/qqbot/lottery/users/:user_id	read	admin	none	false	true	-
 GET	/api/v1/admin/qqbot/members	read	admin	none	false	true	-
+GET	/api/v1/admin/qqbot/messages	read	admin	none	false	true	-
+GET	/api/v1/admin/qqbot/messages/image	read	admin	none	false	true	-
 GET	/api/v1/admin/qqbot/moderation-records	read	admin	none	false	true	-
 GET	/api/v1/admin/qqbot/overview	read	admin	none	false	true	-
 GET	/api/v1/admin/qqbot/rankings	read	admin	none	false	true	-
@@ -712,6 +723,8 @@ GET	/api/v1/admin/settings/astra-routing	read	admin	none	false	true	-
 PUT	/api/v1/admin/settings/astra-routing	write	admin	none	false	true	-
 GET	/api/v1/admin/settings/beta-policy	read	admin	none	false	true	-
 PUT	/api/v1/admin/settings/beta-policy	write	admin	none	false	true	-
+GET	/api/v1/admin/settings/billing-settlement	read	admin	none	false	true	-
+PUT	/api/v1/admin/settings/billing-settlement	dangerous	admin	route	false	true	-
 POST	/api/v1/admin/settings/email-template-preview	write	admin	none	false	true	-
 GET	/api/v1/admin/settings/email-templates	read	admin	none	false	true	-
 GET	/api/v1/admin/settings/email-templates/:event/:locale	read	admin	none	false	true	-
@@ -836,6 +849,10 @@ PUT	/api/v1/admin/user-attributes/:id	write	admin	none	false	true	-
 POST	/api/v1/admin/user-attributes/batch	write	admin	none	false	true	-
 PUT	/api/v1/admin/user-attributes/reorder	write	admin	none	false	true	-
 GET	/api/v1/admin/user-recharges	read	admin	none	false	true	-
+GET	/api/v1/admin/weekly-priority	read	admin	none	false	false	-
+PUT	/api/v1/admin/weekly-priority	dangerous	admin	route	false	false	-
+GET	/api/v1/admin/gift-credits	read	admin	none	false	false	-
+POST	/api/v1/admin/gift-credits	dangerous	admin	route	false	false	-
 GET	/api/v1/admin/users	read	admin	none	false	true	users.read
 POST	/api/v1/admin/users	dangerous	admin	handler	false	true	-
 DELETE	/api/v1/admin/users/:id	dangerous	admin	none	false	true	-
@@ -908,6 +925,8 @@ POST	/api/v1/payment/webhook/stripe	public	handler	none	false	false	-
 POST	/api/v1/payment/webhook/wxpay	public	handler	none	false	false	-
 GET	/api/v1/plugin-ui/:token/*path	capability	handler	none	false	false	-
 GET	/api/v1/admin/collaboration/settings	read	admin	none	false	true	-
+GET	/api/v1/admin/collaboration/overview	read	admin	none	false	true	-
+GET	/api/v1/admin/collaboration/pending-count	read	admin	none	false	true	-
 PUT	/api/v1/admin/collaboration/settings	write	admin	route	false	true	-
 GET	/api/v1/admin/custom-apis	read	admin	none	false	true	-
 PUT	/api/v1/admin/custom-apis	write	admin	none	false	true	-
@@ -929,6 +948,7 @@ PUT	/api/v1/admin/subsites/:id/upstream	write	admin	route	false	true	-
 PUT	/api/v1/admin/subsites/settings	write	admin	route	false	true	-
 PUT	/api/v1/admin/subsites/:id/status	write	admin	route	false	true	-
 GET	/api/v1/admin/subsites/:id/groups	read	admin	none	false	true	-
+GET	/api/v1/admin/subsites/:id/ops-groups	read	admin	none	false	true	-
 PUT	/api/v1/admin/subsites/:id/groups	write	admin	route	false	true	-
 POST	/api/v1/admin/subsites/:id/settle	write	admin	route	false	true	-
 GET	/api/v1/admin/suppliers	read	admin	none	false	true	-
@@ -947,3 +967,10 @@ PUT	/api/v1/admin/supplier-groups/:id	write	admin	route	false	true	-
 POST	/api/v1/admin/suppliers	write	admin	none	false	true	-
 GET	/api/v1/admin/supplier-accounts/pending	read	admin	none	false	true	-
 POST	/api/v1/admin/supplier-accounts/:id/review	write	admin	route	false	true	-
+GET	/api/v1/admin/supplier-rate-products	read	admin	none	false	true	-
+POST	/api/v1/admin/supplier-rate-products	write	admin	route	false	true	-
+PUT	/api/v1/admin/supplier-rate-products/:id	write	admin	route	false	true	-
+DELETE	/api/v1/admin/supplier-rate-products/:id	write	admin	route	false	true	-
+PUT	/api/v1/admin/supplier-accounts/:id/product	write	admin	route	false	true	-
+POST	/api/v1/admin/qqbot/moderation/poster-fingerprint	write	admin	none	false	true	-
+POST	/api/v1/admin/qqbot/moderation/actions	write	admin	none	false	true	-

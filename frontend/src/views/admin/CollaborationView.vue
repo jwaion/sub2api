@@ -6,6 +6,12 @@
           <NewFeatureBadge :notice-id="NEW_FEATURE_NOTICES.companyCollaboration" :user-id="auth.user?.id" />
         </template>
       </SmartOpsPageHeader>
+      <section v-if="overview" class="grid gap-4 sm:grid-cols-3">
+        <div class="card p-5"><p class="text-sm text-muted">{{ t('companySites.dashboard.totalSites') }}</p><strong class="mt-2 block text-2xl">{{ overview.total_sites }}</strong></div>
+        <div class="card p-5"><p class="text-sm text-muted">{{ t('companySites.dashboard.activeSites') }}</p><strong class="mt-2 block text-2xl text-emerald-600">{{ overview.active_sites }}</strong></div>
+        <div class="card p-5"><p class="text-sm text-muted">{{ t('companySites.dashboard.pendingSites') }}</p><strong class="mt-2 block text-2xl text-amber-600">{{ overview.pending_sites }}</strong></div>
+        <div class="card p-5 sm:col-span-3"><div class="grid gap-4 sm:grid-cols-2"><div><p class="text-sm text-muted">{{ t('companySites.dashboard.today') }}</p><p class="mt-2 text-lg font-semibold">{{ overview.today.requests }} {{ t('companySites.dashboard.requests') }} · {{ t('companySites.dashboard.amount') }} {{ overview.today.amount }}</p></div><div><p class="text-sm text-muted">{{ t('companySites.dashboard.last7Days') }}</p><p class="mt-2 text-lg font-semibold">{{ overview.last_7_days.requests }} {{ t('companySites.dashboard.requests') }} · {{ t('companySites.dashboard.amount') }} {{ overview.last_7_days.amount }}</p></div></div></div>
+      </section>
       <p v-if="error" role="alert" class="rounded-xl bg-red-50 p-4 text-red-700">{{error}}</p>
       <button v-if="!loaded && !busy" type="button" class="btn btn-secondary" @click="initialize">{{ t('common.retry') }}</button>
       <template v-if="loaded">
@@ -31,7 +37,7 @@
           <button class="btn btn-primary" :disabled="busy || !currentGroup">{{ t('common.save') }}</button>
         </div>
       </form>
- <div class="card space-y-4 p-6"><h2 class="text-lg font-semibold">{{t('companySites.title')}}</h2><div v-for="s in sites" :key="s.id" class="flex flex-wrap items-center justify-between gap-3 border-b pb-4"><div><strong>{{s.site_name}}</strong><p class="text-sm text-gray-500">{{t('companySites.owner')}} #{{s.owner_user_id}} · {{t(`companySites.status.${s.status}`)}}<span v-if="s.opening_fee_status==='charged'"> · {{t('companySites.feeStatus.charged')}} {{s.opening_fee_amount}}</span><span v-else-if="s.opening_fee_status==='refunded'"> · {{t('companySites.feeStatus.refunded')}}</span></p></div><div class="flex gap-2"><button class="btn btn-secondary" :disabled="busy" @click="selectSite(s)">{{t('companySites.pricing')}}</button><button v-if="s.status!=='active'&&s.status!=='closed'" class="btn btn-primary" :disabled="busy" @click="status(s,'active')">{{t('companySites.approve')}}</button><button v-if="s.status==='active'" class="btn btn-secondary" :disabled="busy" @click="status(s,'suspended')">{{t('companySites.suspend')}}</button></div></div></div>
+ <div class="card space-y-4 p-6"><h2 class="text-lg font-semibold">{{t('companySites.title')}}</h2><div v-for="s in sites" :key="s.id" class="border-b pb-4 last:border-0"><div class="flex flex-wrap items-center justify-between gap-3"><div><strong>{{s.site_name}}</strong><p class="text-sm text-gray-500">{{t('companySites.owner')}} #{{s.owner_user_id}} · {{t(`companySites.status.${s.status}`)}}<span v-if="s.opening_fee_status==='charged'"> · {{t('companySites.feeStatus.charged')}} {{s.opening_fee_amount}}</span><span v-else-if="s.opening_fee_status==='refunded'"> · {{t('companySites.feeStatus.refunded')}}</span></p></div><div class="flex flex-wrap gap-2"><button class="btn btn-secondary" :disabled="busy" @click="toggleSite(s)">{{ expandedSiteId === s.id ? t('companySites.dashboard.collapse') : t('companySites.dashboard.expand') }}</button><button class="btn btn-secondary" :disabled="busy" @click="selectSite(s)">{{t('companySites.pricing')}}</button><button v-if="s.status!=='active'&&s.status!=='closed'" class="btn btn-primary" :disabled="busy" @click="status(s,'active')">{{t('companySites.approve')}}</button><button v-if="s.status==='active'" class="btn btn-secondary" :disabled="busy" @click="status(s,'suspended')">{{t('companySites.suspend')}}</button></div></div><div v-if="expandedSiteId === s.id" class="mt-4 overflow-x-auto"><table class="w-full text-sm"><thead><tr class="border-b text-left text-muted"><th class="py-2">{{ t('companySites.group') }}</th><th class="py-2">{{ t('companySites.displayName') }}</th><th class="py-2">{{ t('companySites.sellMultiplier') }}</th><th class="py-2">{{ t('companySites.dashboard.today') }}</th><th class="py-2">{{ t('companySites.dashboard.last7Days') }}</th></tr></thead><tbody><tr v-for="group in opsGroups[s.id] || []" :key="group.group_id" class="border-b last:border-0"><td class="py-2">{{ group.group_name }}</td><td class="py-2">{{ group.display_name || '—' }}</td><td class="py-2">{{ group.sell_multiplier }}</td><td class="py-2">{{ group.today.requests }} {{ t('companySites.dashboard.requests') }} · {{ t('companySites.dashboard.amount') }} {{ group.today.amount }}</td><td class="py-2">{{ group.last_7_days.requests }} {{ t('companySites.dashboard.requests') }} · {{ t('companySites.dashboard.amount') }} {{ group.last_7_days.amount }}</td></tr></tbody></table><p v-if="!(opsGroups[s.id] || []).length" class="py-3 text-sm text-muted">{{ t('companySites.noGroups') }}</p></div></div></div>
  <template v-if="selected">
       <form class="card space-y-4 p-6" @submit.prevent="saveRate">
         <h2 class="font-semibold">{{ selected.site_name }} · {{ t('companySites.pricing') }}</h2>
@@ -63,9 +69,32 @@
 <script setup lang="ts">
 import CommissionPanel from '@/components/user/subsite/CommissionPanel.vue'
 
-import {computed,onMounted,reactive,ref} from 'vue';import {useI18n} from 'vue-i18n';import AppLayout from '@/components/layout/AppLayout.vue';import SmartOpsPageHeader from '@/components/admin/operations/SmartOpsPageHeader.vue';import NewFeatureBadge from '@/components/common/NewFeatureBadge.vue';import {NEW_FEATURE_NOTICES} from '@/constants/newFeatureNotices';import {useAuthStore,useAppStore} from '@/stores';import {apiClient} from '@/api/client';import {useStepUp,isStepUpCancelled} from '@/composables/useStepUp';import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue';import type {Subsite,SubsiteGroup} from '@/api/subsites';import {extractTeamErrorMessage} from '@/utils/teamFormat'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import AppLayout from '@/components/layout/AppLayout.vue'
+import SmartOpsPageHeader from '@/components/admin/operations/SmartOpsPageHeader.vue'
+import NewFeatureBadge from '@/components/common/NewFeatureBadge.vue'
+import { NEW_FEATURE_NOTICES } from '@/constants/newFeatureNotices'
+import { useAuthStore, useAppStore } from '@/stores'
+import { apiClient } from '@/api/client'
+import { useStepUp, isStepUpCancelled } from '@/composables/useStepUp'
+import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue'
+import type { AdminSubsiteGroupOps, AdminSubsiteOpsOverview, Subsite, SubsiteGroup } from '@/api/subsites'
+import { extractTeamErrorMessage } from '@/utils/teamFormat'
 const {t}=useI18n();const auth=useAuthStore();const app=useAppStore();const stepUp=useStepUp();const busy=ref(false);const error=ref('');const sites=ref<Subsite[]>([]);const selected=ref<Subsite|null>(null);const groups=ref<DistributionGroup[]>([]);const prices=ref<SubsiteGroup[]>([]);const settings=reactive({teams_enabled:false,subsites_enabled:false,commission_freeze_days:7,commission_platform_percent:4,subsite_opening_fee:0,subsite_platform_prefix_min_length:5});const suffixText=ref('');const reservedText=ref('');const operation=ref('');const start=ref('');const end=ref('')
 async function action(fn:()=>Promise<unknown>){if(busy.value)return;busy.value=true;error.value='';try{await fn()}catch(e){if(!isStepUpCancelled(e))error.value=extractTeamErrorMessage(e,t('common.error'))}finally{busy.value=false}}
+const overview = ref<AdminSubsiteOpsOverview>()
+const expandedSiteId = ref<number | null>(null)
+const opsGroups = ref<Record<number, AdminSubsiteGroupOps[]>>({})
+const toggleSite = (site: Subsite) => action(async () => {
+  if (expandedSiteId.value === site.id) {
+    expandedSiteId.value = null
+    return
+  }
+  const { data } = await apiClient.get<AdminSubsiteGroupOps[]>(`/admin/subsites/${site.id}/ops-groups`)
+  opsGroups.value[site.id] = data
+  expandedSiteId.value = site.id
+})
 interface DistributionGroup {
   id: number
   name: string
@@ -89,14 +118,16 @@ async function refreshDistribution() {
   grantID.value = available.value[0]?.id ?? 0
 }
 async function load() {
-  const [teams, list, sub] = await Promise.all([
+  const [teams, list, sub, summary] = await Promise.all([
     apiClient.get('/admin/collaboration/settings'), apiClient.get<Subsite[]>('/admin/subsites'),
-    apiClient.get('/admin/subsites/settings')
+    apiClient.get('/admin/subsites/settings'), apiClient.get<AdminSubsiteOpsOverview>('/admin/collaboration/overview')
   ])
   Object.assign(settings, teams.data, sub.data)
   suffixText.value = (sub.data.subsite_platform_domain_suffixes ?? []).join('\n')
   reservedText.value = (sub.data.subsite_platform_reserved_prefixes ?? []).join('\n')
   sites.value = list.data
+  overview.value = summary.data
+  expandedSiteId.value = null
   selected.value = null
   await refreshDistribution()
 }
@@ -143,6 +174,7 @@ const saveRate = () => action(async () => {
   if (!site || site.status === 'closed' || !available.value.some(g => g.id === id)) return
   await stepUp.run(() => apiClient.put(`/admin/subsites/${site.id}/groups`, { group_ids: [id] }))
   await readGrants(site)
+  expandedSiteId.value = null
   await refreshDistribution()
   if (!groups.value.some(g => g.id === id && g.enabled) || !prices.value.some(g => g.group_id === id && g.enabled)) {
     error.value = t('companySites.grantFailed')

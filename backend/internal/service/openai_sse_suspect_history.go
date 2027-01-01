@@ -44,7 +44,7 @@ func openAISSESuspectHistoryFingerprint(body []byte, allowAppend bool) (string, 
 
 // Recheck the complete body at the edit boundary, never partially transform
 // a malformed or mixed history. These item digests stay local to the edit.
-func stripOpenAISSESuspectHistory(body []byte) ([]byte, int, error) {
+func stripOpenAISSESuspectHistory(body []byte, stripReasoningID bool) ([]byte, int, error) {
 	candidates, _, refusal := openAISSESuspectHistory(body)
 	if refusal != "" {
 		return body, 0, nil
@@ -53,7 +53,7 @@ func stripOpenAISSESuspectHistory(body []byte) ([]byte, int, error) {
 	for _, candidate := range candidates {
 		invalid[openAIEncryptedContentDigest(candidate.cipher)] = struct{}{}
 	}
-	clean, n, err := stripOpenAIInvalidEncryptedContentRaw(body, invalid)
+	clean, n, err := stripOpenAIInvalidEncryptedContentRaw(body, invalid, stripReasoningID)
 	if err != nil || n != len(candidates) || !openAISSEUsableInput(clean) {
 		return body, 0, err
 	}

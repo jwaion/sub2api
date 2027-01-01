@@ -62,18 +62,31 @@ func RegisterAdminRoutes(
 		admin.PUT("/supplier-groups/:id", gin.HandlerFunc(stepUpAuth), h.Supplier.AdminGroup)
 		admin.GET("/supplier-accounts/pending", h.Supplier.ReviewQueue)
 		admin.POST("/supplier-accounts/:id/review", gin.HandlerFunc(stepUpAuth), h.Supplier.Review)
+		admin.GET("/supplier-rate-products", h.Supplier.AdminRateProducts)
+		admin.POST("/supplier-rate-products", gin.HandlerFunc(stepUpAuth), h.Supplier.SaveProduct)
+		admin.PUT("/supplier-rate-products/:id", gin.HandlerFunc(stepUpAuth), h.Supplier.SaveProduct)
+		admin.DELETE("/supplier-rate-products/:id", gin.HandlerFunc(stepUpAuth), h.Supplier.SaveProduct)
+		admin.PUT("/supplier-accounts/:id/product", gin.HandlerFunc(stepUpAuth), h.Supplier.AdminAssignRateProduct)
 	}
 	registerQQBotAdminRoutes(admin, h)
+	admin.GET("/weekly-priority", middleware.AdminOnly(), h.Admin.Account.WeeklyPriority)
+	admin.PUT("/weekly-priority", gin.HandlerFunc(stepUpAuth), middleware.AdminOnly(), h.Admin.Account.WeeklyPriority)
+	if h.User != nil {
+		admin.GET("/gift-credits", middleware.AdminOnly(), h.User.AdminGifts)
+		admin.POST("/gift-credits", gin.HandlerFunc(stepUpAuth), middleware.AdminOnly(), h.User.AdminGifts)
+	}
 	if h.Team != nil {
 		admin.GET("/users/:id/team-deposit-review", middleware.AdminOnly(), h.Team.PersonalTransferReview)
 		admin.POST("/users/:id/team-deposit-review", gin.HandlerFunc(stepUpAuth), middleware.AdminOnly(), h.Team.ChangePersonalTransferReview)
 	}
 	if h.Subsite != nil {
-		admin.GET("/collaboration/settings", h.Subsite.Settings)
-		admin.PUT("/collaboration/settings", gin.HandlerFunc(stepUpAuth), h.Subsite.SaveSettings)
 		subsites := handler.NewAdminSubsiteHandler(h.Subsite.Service())
 		admin.GET("/subsites/distribution", subsites.Distribution)
 		admin.PUT("/subsites/distribution", gin.HandlerFunc(stepUpAuth), subsites.Distribution)
+		admin.GET("/collaboration/settings", h.Subsite.Settings)
+		admin.GET("/collaboration/overview", subsites.OpsOverview)
+		admin.GET("/collaboration/pending-count", subsites.PendingCount)
+		admin.PUT("/collaboration/settings", gin.HandlerFunc(stepUpAuth), h.Subsite.SaveSettings)
 		admin.GET("/subsites/settings", subsites.Settings)
 		admin.PUT("/subsites/settings", gin.HandlerFunc(stepUpAuth), subsites.SaveSettings)
 		admin.GET("/subsites", subsites.List)
@@ -82,6 +95,7 @@ func RegisterAdminRoutes(
 		admin.PUT("/subsites/:id/upstream", gin.HandlerFunc(stepUpAuth), h.Subsite.ConfigureUpstream)
 		admin.PUT("/subsites/:id/status", gin.HandlerFunc(stepUpAuth), subsites.Status)
 		admin.GET("/subsites/:id/groups", subsites.Groups)
+		admin.GET("/subsites/:id/ops-groups", subsites.OpsGroups)
 		admin.PUT("/subsites/:id/groups", gin.HandlerFunc(stepUpAuth), subsites.AuthorizeGroups)
 		admin.POST("/subsites/:id/settle", gin.HandlerFunc(stepUpAuth), subsites.Settle)
 	}
@@ -832,6 +846,8 @@ func registerSettingsRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpA
 		adminSettings.PUT("/astra-routing", h.Admin.Setting.UpdateAstraRouting)
 		adminSettings.GET("", h.Admin.Setting.GetSettings)
 		adminSettings.PUT("", h.Admin.Setting.UpdateSettings)
+		adminSettings.GET("/billing-settlement", h.Admin.Setting.GetBillingSettlement)
+		adminSettings.PUT("/billing-settlement", gin.HandlerFunc(stepUpAuth), h.Admin.Setting.UpdateBillingSettlement)
 		adminSettings.POST("/test-smtp", h.Admin.Setting.TestSMTPConnection)
 		adminSettings.POST("/send-test-email", h.Admin.Setting.SendTestEmail)
 		adminSettings.GET("/email-templates", h.Admin.Setting.ListEmailTemplates)
@@ -1167,6 +1183,7 @@ func registerPluginRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAut
 	{
 		plugins.GET("", h.Admin.Plugin.List)
 		plugins.GET("/:id", h.Admin.Plugin.Get)
+		plugins.POST("/upload/preview", h.Admin.Plugin.Preview)
 		plugins.POST("/upload", gin.HandlerFunc(stepUpAuth), h.Admin.Plugin.Upload)
 		plugins.POST("/:id/enable", gin.HandlerFunc(stepUpAuth), h.Admin.Plugin.Enable)
 		plugins.POST("/:id/disable", gin.HandlerFunc(stepUpAuth), h.Admin.Plugin.Disable)
@@ -1176,6 +1193,8 @@ func registerPluginRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAut
 		plugins.PUT("/:id/config", gin.HandlerFunc(stepUpAuth), h.Admin.Plugin.SaveConfig)
 		plugins.POST("/:id/test", gin.HandlerFunc(stepUpAuth), h.Admin.Plugin.Test)
 		plugins.POST("/:id/ui-session", h.Admin.Plugin.CreateUISession)
+		plugins.GET("/:id/versions", h.Admin.Plugin.ListVersions)
+		plugins.POST("/:id/versions/:version_id/rollback", gin.HandlerFunc(stepUpAuth), h.Admin.Plugin.RollbackVersion)
 	}
 }
 
@@ -1216,6 +1235,9 @@ func registerChannelRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	admin.GET("/user-recharges", h.Admin.Channel.ListUserRecharges)
 	admin.GET("/channel-costs", h.Admin.Channel.ListChannelCostRecords)
 	admin.POST("/account-ops/groups/:id/recharges", h.Admin.Channel.CreateChannelCostRecord)
+	admin.GET("/profit-operations/reconciliation", h.Admin.Channel.ProfitReconciliation)
+	admin.POST("/profit-operations/reconciliation", h.Admin.Channel.ProfitReconciliation)
+	admin.PUT("/profit-operations/reconciliation/settings", h.Admin.Channel.ReconciliationSettings)
 	admin.GET("/profit-operations/snapshot", h.Admin.Channel.ProfitOperations)
 	admin.GET("/profit-operations/recharge-summary", h.Admin.Channel.RechargeSummary)
 	admin.GET("/profit-operations/providers", h.Admin.Channel.ListProviderProfitLinks)
@@ -1230,6 +1252,9 @@ func registerChannelRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	catalog.POST("/quote", h.Admin.Channel.QuotePriceCatalog)
 	catalog.POST("/preview", h.Admin.Channel.CheckPriceCatalog)
 	catalog.POST("/apply", h.Admin.Channel.ApplyPriceCatalog)
+	catalog.GET("/benchmarks", h.Admin.Channel.BenchmarksStatus)
+	catalog.PUT("/benchmarks", h.Admin.Channel.ConfigureBenchmarks)
+	catalog.POST("/benchmarks/sync", h.Admin.Channel.SyncBenchmarks)
 	upstream := h.Admin.CustomUpstream
 	admin.GET("/request-rewrites", upstream.RequestRewrites)
 	admin.PUT("/request-rewrites", upstream.SaveRequestRewrites)

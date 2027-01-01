@@ -20,6 +20,7 @@ var ErrUsageBillingRequestConflict = errors.New("usage billing request fingerpri
 type UsageBillingCommand struct {
 	// Only bound to explicitly staged reviews. Never store the API key.
 	ReviewAccountFingerprint string                `json:"review_account_fingerprint,omitempty"`
+	CustomTaskHoldID         string                `json:"custom_task_hold_id,omitempty"`
 	FundingLeaseID           string                `json:"funding_lease_id,omitempty"`
 	TeamID                   *int64                `json:"team_id,omitempty"`
 	AgentPricing             *AgentBillingSnapshot `json:"AgentPricing,omitempty"`
@@ -157,6 +158,9 @@ func buildUsageBillingFingerprint(c *UsageBillingCommand) string {
 	}
 	if c.TeamID != nil {
 		raw += fmt.Sprintf("|team:%d", *c.TeamID)
+	}
+	if c.CustomTaskHoldID != "" {
+		raw += "|custom-task-hold:" + c.CustomTaskHoldID
 	}
 	sum := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(sum[:])

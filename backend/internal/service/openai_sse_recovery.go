@@ -19,7 +19,7 @@ import (
 type openAISSERecovery struct {
 	settings                              OpenAISSERecoverySettings
 	budget                                *openAISSEBudget
-	hasEncrypted                          bool
+	hasEncrypted, stripReasoningID        bool
 	source                                []byte
 	uncertainFrame, unexpectedEgress      bool
 	suspectScope                          string
@@ -43,12 +43,12 @@ func openAISSEBodyHasEncrypted(body []byte) bool {
 	return bytes.Contains(body, []byte(`"encrypted_content"`)) || bytes.Contains(body, []byte(`\u`))
 }
 
-func (s *OpenAIGatewayService) newSSERecovery(ctx context.Context, c *gin.Context, account *Account, body []byte, stream bool) *openAISSERecovery {
+func (s *OpenAIGatewayService) newSSERecovery(ctx context.Context, c *gin.Context, account *Account, body []byte, stream, preserveReasoningID bool) *openAISSERecovery {
 	if !openAINativeRecoveryRequest(ctx, c, account, stream) || s.openAILegacyCompatibility() {
 		return nil
 	}
 	b := s.streamRecoveryBudget(ctx, c)
-	return &openAISSERecovery{settings: b.settings, budget: b, source: body, hasEncrypted: openAISSEBodyHasEncrypted(body)}
+	return &openAISSERecovery{settings: b.settings, budget: b, source: body, hasEncrypted: openAISSEBodyHasEncrypted(body), stripReasoningID: preserveReasoningID}
 }
 
 func (r *openAISSERecovery) observe(event string, output bool) {
@@ -194,7 +194,7 @@ func (r *openAISSERecovery) beforeSend(ctx context.Context, s *OpenAIGatewayServ
 		return r.consumeSuspect(ctx, s, c, body), nil
 	}
 	allowed := openAISSEEligibleCachedDigests(body, invalid)
-	clean, n, err := stripOpenAIInvalidEncryptedContentRaw(body, allowed)
+	clean, n, err := stripOpenAIInvalidEncryptedContentRaw(body, allowed, r.stripReasoningID)
 	if err != nil || n == 0 || !openAISSEUsableInput(clean) {
 		return nil, nil
 	}
@@ -225,7 +225,7 @@ func (r *openAISSERecovery) consumeSuspect(ctx context.Context, s *OpenAIGateway
 	if !takeOpenAISSESuspect(ctx, s.getOpenAIWSStateStore(), r.suspectScope, fp) {
 		return nil
 	}
-	clean, count, err := stripOpenAISSESuspectHistory(body)
+	clean, count, err := stripOpenAISSESuspectHistory(body, r.stripReasoningID)
 	if err != nil || count != n || !openAISSEUsableInput(clean) {
 		return nil
 	}
@@ -481,7 +481,7 @@ func (r *openAISSERecovery) prepareRetry(ctx context.Context, s *OpenAIGatewaySe
 		}
 		var n int
 		var err error
-		clean, n, err = stripOpenAIInvalidEncryptedContentRaw(body, map[string]struct{}{signal.digest: {}})
+		clean, n, err = stripOpenAIInvalidEncryptedContentRaw(body, map[string]struct{}{signal.digest: {}}, r.stripReasoningID)
 		if err != nil || n != 1 || !openAISSEUsableInput(clean) {
 			return ctx, body, false
 		}
