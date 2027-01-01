@@ -80,6 +80,7 @@ func TestSubsiteDistributionReauthorizationAndPricing(t *testing.T) {
 	require.Len(t, ops, 2)
 	require.EqualValues(t, 7891, ops[0].GroupID)
 	require.False(t, ops[0].SelfOperated)
+	require.Equal(t, new(1.0), ops[0].EffectiveSellMultiplier, "legacy 0.9 cannot undercut the floor")
 	require.EqualValues(t, 7895, ops[1].GroupID)
 	require.True(t, ops[1].SelfOperated)
 	ops, err = r.AdminOpsGroups(ctx, 7892)
@@ -97,6 +98,10 @@ func TestSubsiteDistributionReauthorizationAndPricing(t *testing.T) {
 	markup := .25
 	require.NoError(t, svc.SetOwnerOverride(ctx, 7892, 7892, 7891, service.SubsiteOwnerOverride{MarkupOverride: &markup}))
 	verify(7892, 7894, .6, .75)
+	ops, err = r.AdminOpsGroups(ctx, 7892)
+	require.NoError(t, err)
+	require.Len(t, ops, 1)
+	require.Equal(t, new(.75), ops[0].EffectiveSellMultiplier, "show markup even when legacy sell_multiplier is zero")
 	private := .7
 	require.NoError(t, r.SetUserGroupRate(ctx, 7892, 7894, 7891, &private))
 	snapshot, err := terms.GetAgentBillingTerms(ctx, 7894, 7891)

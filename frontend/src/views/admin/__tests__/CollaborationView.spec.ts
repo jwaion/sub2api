@@ -31,7 +31,7 @@ beforeEach(() => {
   const usage = { today: { requests: 2, amount: 0.25 }, last_7_days: { requests: 8, amount: 1.75 } }
   data = {
     '/admin/collaboration/overview': { total_sites: 1, active_sites: 1, pending_sites: 0, ...usage },
-    '/admin/subsites/7/ops-groups': [{ group_id: 8, group_name: 'Original', display_name: 'Local group', sell_multiplier: 1.5, ...usage }],
+    '/admin/subsites/7/ops-groups': [{ group_id: 8, group_name: 'Original', display_name: 'Local group', sell_multiplier: 0, effective_sell_multiplier: 1.5, ...usage }],
     [teamPath]: { teams_enabled: false },
     [sitePath]: { ...initial },
     '/admin/subsites': [{ id: 7, site_name: 'Local', owner_user_id: 1, status: 'active' }],

@@ -438,10 +438,11 @@ func (r *subsiteRepository) AdminOpsGroups(ctx context.Context, id int64) ([]ser
 	sevenDays := today.AddDate(0, 0, -6)
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT g.id, g.name, sg.enabled, sg.display_name, COALESCE(g.upstream_subsite_id=sg.subsite_id,FALSE),
-			sg.purchase_multiplier, sg.sell_multiplier,
+			sg.purchase_multiplier, sg.sell_multiplier, `+subsiteMarkup+`, `+subsitePricingColumns+`,
 			COALESCE(usage.today_requests, 0), COALESCE(usage.today_amount, 0),
 			COALESCE(usage.week_requests, 0), COALESCE(usage.week_amount, 0)
 		FROM subsite_groups sg
+		JOIN subsites s ON s.id=sg.subsite_id
 		JOIN groups g ON g.id=sg.group_id AND g.deleted_at IS NULL
 		LEFT JOIN LATERAL (
 			SELECT COUNT(*) FILTER (WHERE l.created_at >= $2 AND l.created_at < $4) AS today_requests,
@@ -460,12 +461,25 @@ func (r *subsiteRepository) AdminOpsGroups(ctx context.Context, id int64) ([]ser
 	result := []service.AdminSubsiteGroupOps{}
 	for rows.Next() {
 		var item service.AdminSubsiteGroupOps
+		site := service.Subsite{ID: id}
+		offer := service.SubsiteGroup{PricingGroup: &service.Group{}}
 		var legacyPurchaseMultiplier, legacySellMultiplier *float64
 		if err := rows.Scan(&item.GroupID, &item.GroupName, &item.Enabled, &item.DisplayName, &item.SelfOperated, &legacyPurchaseMultiplier, &legacySellMultiplier,
+			&site.MarkupRate, &offer.PricingGroup.RateMultiplier, &offer.PricingGroup.SubsiteDistributable,
+			&offer.PricingGroup.SubsiteMinRateMultiplier, &offer.MarkupOverride, &offer.SellMultiplier,
 			&item.Today.Requests, &item.Today.Amount, &item.Last7Days.Requests, &item.Last7Days.Amount); err != nil {
 			return nil, err
 		}
 		setLegacyAdminSubsitePrices(&item.AdminSubsiteGroup, legacyPurchaseMultiplier, legacySellMultiplier)
+		// Show the public offer, without a particular customer's private override.
+		offer.GroupID, offer.Enabled = item.GroupID, item.Enabled
+		_, effective, applied, err := service.ResolveSubsiteRates(ctx, &site, offer, 0, nil)
+		if err != nil {
+			return nil, err
+		}
+		if applied {
+			item.EffectiveSellMultiplier = &effective
+		}
 		result = append(result, item)
 	}
 	return result, rows.Err()

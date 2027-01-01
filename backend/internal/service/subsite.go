@@ -144,8 +144,9 @@ type AdminSubsiteOpsOverview struct {
 
 type AdminSubsiteGroupOps struct {
 	AdminSubsiteGroup
-	Today     SubsiteUsageWindow `json:"today"`
-	Last7Days SubsiteUsageWindow `json:"last_7_days"`
+	EffectiveSellMultiplier *float64           `json:"effective_sell_multiplier"`
+	Today                   SubsiteUsageWindow `json:"today"`
+	Last7Days               SubsiteUsageWindow `json:"last_7_days"`
 }
 
 type SubsiteAdminOpsReader interface {

@@ -30,13 +30,14 @@ func TestAdminSubsiteGroupsBoundsIndexedUsageBySiteGroupAndTime(t *testing.T) {
 	after := time.Now().Add(time.Second)
 	mock.ExpectQuery(regexp.QuoteMeta("l.group_id=sg.group_id AND l.created_at >= $3 AND l.created_at < $4")).
 		WithArgs(int64(17), today, sevenDays, timeRangeMatcher{start: before, end: after}).
-		WillReturnRows(sqlmock.NewRows([]string{"group_id", "name", "enabled", "display_name", "self_operated", "purchase", "sell", "today_requests", "today_amount", "week_requests", "week_amount"}).
-			AddRow(int64(23), "Channel", true, "Local", true, 1.0, 1.5, int64(2), 0.25, int64(8), 1.75))
+		WillReturnRows(sqlmock.NewRows([]string{"group_id", "name", "enabled", "display_name", "self_operated", "purchase", "sell", "markup_rate", "rate", "distributable", "minimum", "override", "configured", "today_requests", "today_amount", "week_requests", "week_amount"}).
+			AddRow(int64(23), "Channel", true, "Local", true, 1.0, 0.0, 0.5, 1.0, true, nil, nil, 0.0, int64(2), 0.25, int64(8), 1.75))
 	groups, err := repo.AdminOpsGroups(t.Context(), 17)
 	require.NoError(t, err)
 	require.Len(t, groups, 1)
 	require.Equal(t, int64(23), groups[0].GroupID)
 	require.True(t, groups[0].SelfOperated)
+	require.Equal(t, new(1.5), groups[0].EffectiveSellMultiplier)
 	require.Equal(t, service.SubsiteUsageWindow{Requests: 2, Amount: .25}, groups[0].Today)
 	require.Equal(t, service.SubsiteUsageWindow{Requests: 8, Amount: 1.75}, groups[0].Last7Days)
 	require.NoError(t, mock.ExpectationsWereMet())

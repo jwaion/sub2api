@@ -88,6 +88,7 @@ export interface AdminSubsiteOpsOverview {
 }
 
 export interface AdminSubsiteGroupOps extends SubsiteGroup {
+  effective_sell_multiplier: number | null
   today: SubsiteUsageWindow
   last_7_days: SubsiteUsageWindow
 }

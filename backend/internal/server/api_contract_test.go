@@ -111,7 +111,7 @@ func TestAPIContracts(t *testing.T) {
 			method:     http.MethodGet,
 			path:       "/api/v1/admin/subsites/7/ops-groups",
 			wantStatus: http.StatusOK,
-			wantJSON:   `{"code":0,"message":"success","data":[{"group_id":8,"group_name":"Main","enabled":true,"display_name":"Local","self_operated":false,"purchase_multiplier":null,"sell_multiplier":1.5,"today":{"requests":0,"amount":0},"last_7_days":{"requests":0,"amount":0}}]}`,
+			wantJSON:   `{"code":0,"message":"success","data":[{"group_id":8,"group_name":"Main","enabled":true,"display_name":"Local","self_operated":false,"purchase_multiplier":null,"sell_multiplier":0,"effective_sell_multiplier":1.5,"today":{"requests":0,"amount":0},"last_7_days":{"requests":0,"amount":0}}]}`,
 		},
 		{
 			name:       "GET /api/v1/auth/me",
@@ -3442,5 +3442,5 @@ func (contractSubsites) AdminOpsGroups(_ context.Context, id int64) ([]service.A
 	if id != 7 {
 		return nil, service.ErrSubsiteForbidden
 	}
-	return []service.AdminSubsiteGroupOps{{AdminSubsiteGroup: service.AdminSubsiteGroup{GroupID: 8, GroupName: "Main", Enabled: true, DisplayName: "Local", SellMultiplier: new(1.5)}}}, nil
+	return []service.AdminSubsiteGroupOps{{AdminSubsiteGroup: service.AdminSubsiteGroup{GroupID: 8, GroupName: "Main", Enabled: true, DisplayName: "Local", SellMultiplier: new(0.0)}, EffectiveSellMultiplier: new(1.5)}}, nil
 }
