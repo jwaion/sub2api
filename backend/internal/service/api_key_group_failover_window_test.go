@@ -165,3 +165,33 @@ func TestGroupFailoverSilentStreamRetainsUsageAndOutputStops(t *testing.T) {
 	_, c := failoverWindowFixture(t, time.Minute)
 	require.Nil(t, groupFailoverSilentStreamError(c, errors.New("unclassified local failure"), nil, false))
 }
+
+func TestGroupFailoverRecoveryHeartbeatsRespectWindow(t *testing.T) {
+	for _, tc := range []struct {
+		name, heartbeat string
+		expired         bool
+	}{
+		{"named ping", "event: ping\ndata: {\"type\":\"ping\"}\n\n", false},
+		{"data keepalive", "data: {\"type\":\"keepalive\"}\n\n", false},
+		{"expired", "event: ping\ndata: {\"type\":\"ping\"}\n\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state, attempt := failoverWindowFixture(t, time.Minute)
+			if tc.expired {
+				state.window.deadline = time.Now().Add(-time.Second)
+			}
+			c, rec := newStreamLineageTestContext("window")
+			c.Request = attempt.Request
+			upstream := &httpUpstreamSequenceRecorder{responses: []*http.Response{
+				newStreamLineageSSEResponse(tc.heartbeat, streamLineageDeltaEvent, streamLineageDoneEvent),
+			}}
+			s := newFrameGuardService(upstream, true, 0)
+			result, err := s.Forward(c.Request.Context(), c, newStreamLineageHTTPAccount(), []byte(frameGuardBody))
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			require.Equal(t, tc.expired, strings.Contains(rec.Body.String(), tc.heartbeat), rec.Body.String())
+			require.Contains(t, rec.Body.String(), "partial")
+			require.Contains(t, rec.Body.String(), "response.completed")
+		})
+	}
+}

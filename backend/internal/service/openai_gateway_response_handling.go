@@ -1499,7 +1499,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 		}
 		recovery.observe(kind, false)
 		recovery.heartbeats++
-		if clientDisconnected {
+		if clientDisconnected || !APIKeyGroupFailoverFromContext(ctx).BeginHeartbeat() {
 			return
 		}
 		writeKeepaliveDirect(strings.Join(heartbeatFilter.lines, "\n") + "\n\n")
