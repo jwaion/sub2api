@@ -148,9 +148,41 @@ func (u *geminiDrainUpstream) Do(req *http.Request, _ string, _ int64, _ int) (*
 	body := `{"candidates":[{"content":{"role":"model","parts":[{"text":"hello"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":13,"candidatesTokenCount":7,"totalTokenCount":20}}`
 	return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
 }
+
+type geminiClosedClientWriter struct {
+	gin.ResponseWriter
+	cancel context.CancelFunc
+}
+
+func (w geminiClosedClientWriter) Write([]byte) (int, error) {
+	w.cancel()
+	return 0, io.ErrClosedPipe
+}
+
 func TestGeminiV1BetaModels_DisconnectRecordsUsageOnce(t *testing.T) {
+	checkGeminiDrainUsage(t, false, false)
+}
+
+func TestGeminiV1BetaModels_PassthroughDisconnectRecordsUsageOnce(t *testing.T) {
+	t.Run("before headers", func(t *testing.T) { checkGeminiDrainUsage(t, true, false) })
+	t.Run("during write", func(t *testing.T) { checkGeminiDrainUsage(t, true, true) })
+}
+
+func checkGeminiDrainUsage(t *testing.T, passthrough, cancelOnWrite bool) {
+	t.Helper()
 	f := newGeminiClientCancelFixture(t)
 	upstream := &geminiDrainUpstream{cancel: f.upstream.cancel}
+	forward := f.handler.GeminiV1BetaModels
+	if passthrough {
+		f.schedulerCache.accounts[0].Extra = map[string]any{service.GeminiPassthroughExtraKey: true}
+		if cancelOnWrite {
+			upstream.cancel = func() {}
+		}
+		forward = func(c *gin.Context) {
+			c.Writer = geminiClosedClientWriter{c.Writer, f.upstream.cancel}
+			f.handler.GeminiV1BetaModels(c)
+		}
+	}
 	cfg := &config.Config{RunMode: config.RunModeSimple}
 	cfg.Gateway.NonStreamClientDisconnectTimeout = 30
 	f.handler.cfg = cfg
@@ -158,7 +190,7 @@ func TestGeminiV1BetaModels_DisconnectRecordsUsageOnce(t *testing.T) {
 	snapshot := service.NewSchedulerSnapshotService(f.schedulerCache, nil, nil, nil, nil)
 	f.handler.gatewayService = service.NewGatewayService(nil, &fakeGroupRepo{group: f.group}, logs, nil, nil, nil, nil, nil, cfg, snapshot, nil, service.NewBillingService(cfg, nil), nil, nil, nil, upstream, &service.DeferredService{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	f.handler.geminiCompatService = service.NewGeminiMessagesCompatService(nil, nil, nil, nil, nil, nil, upstream, nil, cfg)
-	rec, _ := f.serve(t, "/v1beta/models/*modelAction", "/v1beta/models/gemini-2.5-flash:generateContent", `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`, f.handler.GeminiV1BetaModels)
+	rec, _ := f.serve(t, "/v1beta/models/*modelAction", "/v1beta/models/gemini-2.5-flash:generateContent", `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`, forward)
 	require.ErrorIs(t, f.ctx.Err(), context.Canceled)
 	require.Equal(t, 1, upstream.calls)
 	rows := logs.snapshot()

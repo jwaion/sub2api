@@ -432,7 +432,7 @@ func (s *GeminiMessagesCompatService) handleInteractionsNonStreamingResponse(
 	var respBody []byte
 	var err error
 	if passthrough {
-		err = s.relayGeminiEntity(c, resp, false, func(data []byte) { respBody = data })
+		err = s.relayGeminiEntity(c, resp, false, nil, func(data []byte) { respBody = data })
 	} else {
 		respBody, err = ReadUpstreamResponseBody(resp.Body, s.cfg, c, openAITooLargeError)
 	}
@@ -548,7 +548,7 @@ func (s *GeminiMessagesCompatService) handleInteractionsStreamingResponse(
 	var err error
 	if account.IsGeminiAPIKeyPassthroughEnabled() {
 		usage = nil
-		err = s.relayGeminiEntity(c, resp, true, observe)
+		err = s.relayGeminiEntity(c, resp, true, nil, observe)
 	} else {
 		err = s.streamInteractionLines(c, resp, observe)
 	}

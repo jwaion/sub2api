@@ -19,19 +19,33 @@ import (
 // A tee delivers each upstream read before parsing it. SSE comments, unknown
 // events, whitespace and incomplete final lines never go through a serializer.
 type geminiPayloadWriter struct {
-	dst    gin.ResponseWriter
-	stream bool
+	dst          gin.ResponseWriter
+	stream       bool
+	disconnected *bool
 }
 
 func (w geminiPayloadWriter) Write(p []byte) (int, error) {
+	if w.disconnected != nil && *w.disconnected {
+		return len(p), nil
+	}
 	n, err := w.dst.Write(p)
+	// A downstream failure must not truncate the upstream accounting reader.
+	// Only non-streaming generation with a bounded drain supplies this flag.
+	if w.disconnected != nil && (err != nil || n != len(p)) {
+		*w.disconnected = true
+		return len(p), nil
+	}
 	if w.stream && n > 0 {
 		w.dst.Flush()
 	}
 	return n, err
 }
 
-func (s *GeminiMessagesCompatService) beginGeminiPassthrough(c *gin.Context, resp *http.Response, stream bool) io.Reader {
+func (s *GeminiMessagesCompatService) beginGeminiPassthrough(c *gin.Context, resp *http.Response, stream bool, disconnected *bool) io.Reader {
+	if disconnected != nil && c.Request.Context().Err() != nil {
+		*disconnected = true
+		return resp.Body
+	}
 	dst := c.Writer.Header()
 	responseheaders.WriteFilteredHeaders(dst, resp.Header, s.responseHeaderFilter)
 	for _, value := range resp.Header.Values("Connection") {
@@ -51,13 +65,13 @@ func (s *GeminiMessagesCompatService) beginGeminiPassthrough(c *gin.Context, res
 	MarkResponseCommitted(c)
 	c.Status(resp.StatusCode)
 	c.Writer.WriteHeaderNow()
-	return io.TeeReader(resp.Body, geminiPayloadWriter{c.Writer, stream})
+	return io.TeeReader(resp.Body, geminiPayloadWriter{dst: c.Writer, stream: stream, disconnected: disconnected})
 }
 
 // Collect only a bounded diagnostic prefix. Don't retry, remap the response
 // or feed an error body containing usageMetadata to the billing path.
 func (s *GeminiMessagesCompatService) relayGeminiPassthroughError(ctx context.Context, c *gin.Context, account *Account, resp *http.Response, model, requestID string) error {
-	wire := s.beginGeminiPassthrough(c, resp, false)
+	wire := s.beginGeminiPassthrough(c, resp, false, nil)
 	body, err := io.ReadAll(io.LimitReader(wire, gatewayUpstreamErrorBodyReadLimit))
 	if err == nil {
 		_, err = io.Copy(io.Discard, wire)
@@ -106,7 +120,11 @@ func (s *GeminiMessagesCompatService) relayGeminiPassthrough(c *gin.Context, res
 		}
 	}
 
-	err := s.relayGeminiEntity(c, resp, stream, func(data []byte) {
+	var disconnected *bool
+	if !stream && c.Request != nil && NonStreamDisconnectDrainFromContext(c.Request.Context()) != nil {
+		disconnected = &result.clientDisconnect
+	}
+	err := s.relayGeminiEntity(c, resp, stream, disconnected, func(data []byte) {
 		observe(data)
 		if !stream && isGeminiEmptyResponseBody(data) {
 			s.markGeminiEmptyResponse(c, account, false, requestID)
@@ -128,8 +146,8 @@ func (s *GeminiMessagesCompatService) relayGeminiPassthrough(c *gin.Context, res
 
 // relayGeminiEntity delivers the wire bytes and provides a bounded view for
 // accounting. The observer never controls what is written to the client.
-func (s *GeminiMessagesCompatService) relayGeminiEntity(c *gin.Context, resp *http.Response, stream bool, observe func([]byte)) error {
-	wire := s.beginGeminiPassthrough(c, resp, stream)
+func (s *GeminiMessagesCompatService) relayGeminiEntity(c *gin.Context, resp *http.Response, stream bool, disconnected *bool, observe func([]byte)) error {
+	wire := s.beginGeminiPassthrough(c, resp, stream, disconnected)
 	reader := wire
 	// Some suppliers send gzip even after an identity request. Decode only
 	// the observation side. Deliver the full original entity even if opaque.
